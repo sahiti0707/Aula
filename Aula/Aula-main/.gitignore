@@ -1,0 +1,36 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+dist/
+build/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+
+# environment and secrets
+.env
+.env.*
+!.env.example
+
+# local data
+*.db
+*.sqlite3
+.minio/
+
+# logs and OS
+*.log
+.DS_Store
+
+# test output
+coverage/
+playwright-report/
+test-results/

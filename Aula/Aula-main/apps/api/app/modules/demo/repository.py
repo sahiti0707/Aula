@@ -1,0 +1,9 @@
+from typing import Protocol
+
+
+class DemoRepository(Protocol):
+    def reset_demo(self) -> None: ...
+
+    def ensure_seeded(self) -> None: ...
+
+    def get_primary_workspace_id(self, user_id: str) -> str | None: ...
