@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.adapters.demo import InMemoryDemoRepository
+from app.adapters.payments.mock_gateway import MockPaymentGateway
 from app.kernel.clock import Clock, SystemClock
 from app.kernel.settings import Settings
 from app.modules.access import AccessService
@@ -88,33 +89,36 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     mfa = MFAService(repository, identity, clock)
     admin = AdminService(repository, entitlements, clock)
     catalog = CatalogService(repository)
+    # InMemoryDemoRepository implements every repository protocol, so pass the
+    # repository object itself (not its internal dicts) to the R2 services.
+    gateway = MockPaymentGateway()
     commerce = CheckoutService(
-        repository.commerce,
-        access,
+        repository,
+        repository,
         catalog,
-        repository.gateway,
+        gateway,
         clock,
         settings,
     )
     billing = BillingService(
-        repository.billing,
+        repository,
         entitlements,
-        repository.gateway,
+        gateway,
         clock,
     )
     certificates = CertificateService(
-        repository.certificates,
+        repository,
         completion,
         repository.identities,
         repository.workspaces,
         clock,
     )
     payments = PaymentService(
-        repository.payments,
-        access,
+        repository,
+        repository,
         access,
         commerce,
-        repository.gateway,
+        gateway,
         clock,
     )
     demo = DemoService(

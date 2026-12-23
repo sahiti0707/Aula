@@ -40,27 +40,6 @@ def clone_course(
 ) -> CourseSummary:
     return container.courses.clone_course(context, course_id)
 
-@router.post("/courses/{course_id}/clone", response_model=CourseSummary)
-def clone_course(
-    course_id: str,
-    context: Annotated[RequestContext, Depends(workspace_context)],
-    container=Depends(get_container),
-) -> CourseSummary:
-    # Clone course - new course owned by the workspace
-    original = container.courses.get_course(context, course_id)
-    if not original:
-        raise APIError(404, "not_found", f"Course {course_id} not found.")
-    
-    # Verify user has access
-    if not context.is_staff and original.uploaded_by != context.user_id:
-        raise APIError(403, "permission_denied", "Only course owner or staff can clone courses.")
-    
-    # Create cloned course
-    cloned = container.courses.clone_course(context, course_id)
-    if not cloned:
-        raise APIError(500, "clone_failed", "Failed to clone course.")
-    return cloned
-
 
 @router.get("/courses/{course_id}/sessions/upcoming", response_model=LiveSessionsResponse)
 def upcoming_sessions(

@@ -169,6 +169,10 @@ export async function apiPut<T>(path: string, body: unknown): Promise<T> {
   return apiRequest<T>("PUT", path, body);
 }
 
+export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
+  return apiRequest<T>("PATCH", path, body);
+}
+
 export async function apiDelete<T>(path: string): Promise<T> {
   return apiRequest<T>("DELETE", path, undefined);
 }

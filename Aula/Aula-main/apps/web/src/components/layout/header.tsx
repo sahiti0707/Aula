@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   Bell,
   BookOpen,
@@ -47,6 +47,12 @@ const personas = {
   admin: { name: "Leena Shah", email: "leena@northstar.edu", label: "Administrator" },
 };
 
+// Hydration-safe "is the client mounted" flag without setState-in-effect:
+// getServerSnapshot keeps the first client render identical to the SSR output.
+const subscribeNoop = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
 export function Header({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -57,6 +63,7 @@ export function Header({ onMenu, onSearch }: { onMenu: () => void; onSearch: () 
   const persona = personas[role];
   const basePath = `/${pathname.split("/")[1]}`;
   const pageName = pageNames[basePath] ?? (pathname.includes("/take") ? "Assessment" : "Course details");
+  const mounted = useSyncExternalStore(subscribeNoop, getClientSnapshot, getServerSnapshot);
 
   function switchRole(nextRole: Role) {
     setRole(nextRole);
@@ -72,8 +79,8 @@ export function Header({ onMenu, onSearch }: { onMenu: () => void; onSearch: () 
       </div>
       <div className="topbar-actions">
         <button className="search-trigger" type="button" onClick={onSearch}><Search size={17} /><span>Search anything...</span><kbd>⌘ K</kbd></button>
-        <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}>
-          {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
+        <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={mounted ? (theme === "light" ? "Switch to dark mode" : "Switch to light mode") : "Toggle theme"}>
+          {mounted && theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
         </button>
         <div className="topbar-popover-wrap">
           <button className="icon-button notification-button" type="button" onClick={() => { setNotificationsOpen(!notificationsOpen); setProfileOpen(false); }} aria-label={`${unread} unread notifications`} aria-expanded={notificationsOpen}>

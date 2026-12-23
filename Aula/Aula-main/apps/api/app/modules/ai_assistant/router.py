@@ -114,7 +114,7 @@ def list_tutor_sessions(
     context: Annotated[RequestContext, Depends(require_permission("course.learn"))],
     container=Depends(get_container),
 ) -> list[AIChatSessionPublic]:
-    return container.ai_assistant.list_sessions(context, course_id)
+    return container.ai_tutor.list_sessions(context, course_id)
 
 
 @router.post(
@@ -129,7 +129,7 @@ def create_tutor_session(
     container=Depends(get_container),
 ) -> AIChatSessionPublic:
     title = payload.get("title", "New tutoring session")
-    return container.ai_assistant.create_session(context, course_id, title)
+    return container.ai_tutor.create_session(context, course_id, title)
 
 
 @router.post(
@@ -142,7 +142,7 @@ def send_tutor_message(
     context: Annotated[RequestContext, Depends(require_permission("course.learn"))],
     container=Depends(get_container),
 ):
-    return container.ai_assistant.send_message(context, session_id, payload)
+    return container.ai_tutor.send_message(context, session_id, payload)
 
 
 @router.get(
@@ -154,7 +154,7 @@ def get_tutor_messages(
     context: Annotated[RequestContext, Depends(require_permission("course.learn"))],
     container=Depends(get_container),
 ) -> list[AIChatMessagePublic]:
-    return container.ai_assistant.get_messages(context, session_id)
+    return container.ai_tutor.get_messages(context, session_id)
 
 
 @router.get(

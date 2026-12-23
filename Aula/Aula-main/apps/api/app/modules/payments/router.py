@@ -34,5 +34,5 @@ def process_refund(
     context: Annotated[RequestContext, Depends(workspace_context)],
     container=Depends(get_container),
 ) -> dict:
-    result = container.payments.refund(order_id, context.user_id)
+    result = container.payments.refund(order_id, context)
     return result

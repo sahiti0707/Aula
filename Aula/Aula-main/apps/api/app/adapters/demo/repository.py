@@ -91,14 +91,32 @@ class InMemoryDemoRepository:
                 raise
 
     @synchronized
-    def reset_demo(self) -> None:
-
     def create_cloned_course(self, course: CourseRecord) -> None:
-    self.clone_courses[course.id] = course
-    self.users: dict[str, UserRecord] = {}
-    self.sessions: dict[str, SessionRecord] = {}
-    self.workspaces: dict[str, WorkspaceRecord] = {}
-    self.roles: dict[str, RoleRecord] = {}
+        self.courses[course.id] = course
+
+    @synchronized
+    def create_module(self, module: ModuleRecord) -> None:
+        self.modules[module.id] = module
+
+    @synchronized
+    def create_lesson(self, lesson: LessonRecord) -> None:
+        self.lessons[lesson.id] = lesson
+
+    @synchronized
+    def course_slug_exists(self, workspace_id: str, slug: str) -> bool:
+        # Status-agnostic on purpose: the DB UNIQUE(workspace_id, slug) also
+        # covers soft-deleted rows, so availability must match that scope.
+        return any(
+            course.workspace_id == workspace_id and course.slug == slug
+            for course in self.courses.values()
+        )
+
+    @synchronized
+    def reset_demo(self) -> None:
+        self.users: dict[str, UserRecord] = {}
+        self.sessions: dict[str, SessionRecord] = {}
+        self.workspaces: dict[str, WorkspaceRecord] = {}
+        self.roles: dict[str, RoleRecord] = {}
         self.memberships: dict[str, MembershipRecord] = {}
         self.invitations: dict[str, InvitationRecord] = {}
         self.courses: dict[str, CourseRecord] = {}
@@ -124,8 +142,6 @@ class InMemoryDemoRepository:
         self.classroom_memberships: dict[str, GroupMembershipRecord] = {}
         self.completion_rules: dict[str, CompletionRuleRecord] = {}
         self.catalog: dict[str, CourseRecord] = {}
-        self.commerce: dict[str, OrderRecord] = {}
-        self.billing: dict[str, InvoiceRecord] = {}
         self.certificates: dict[str, CertificateRecord] = {}
         self.payments: dict[str, PaymentRecord] = {}
         self.questions: dict[str, QuestionRecord] = {}
@@ -144,38 +160,10 @@ class InMemoryDemoRepository:
         self.invoices: dict[str, InvoiceRecord] = {}
         self.plan_prices: dict[str, PlanPriceRecord] = {}
         self.subscriptions: dict[str, SubscriptionRecord] = {}
-        # Concrete billing repository satisfying the BillingRepository protocol.
-        class _BillingRepo:
-            def __init__(self, invoices, plan_prices, subscriptions):
-                self.invoices = invoices
-                self.plan_prices = plan_prices
-                self.subscriptions = subscriptions
-            def list_plan_prices(self) -> list[PlanPriceRecord]:
-                return sorted(self.plan_prices.values(), key=lambda item: item.code)
-            def get_plan_price(self, code: str) -> PlanPriceRecord | None:
-                return self.plan_prices.get(code)
-            def get_subscription(self, workspace_id: str) -> SubscriptionRecord | None:
-                return self.subscriptions.get(workspace_id)
-            def save_subscription(self, subscription: SubscriptionRecord) -> None:
-                self.subscriptions[subscription.workspace_id] = subscription
-            def find_subscription_by_idempotency(self, user_id: str, key: str) -> SubscriptionRecord | None:
-                for sub in self.subscriptions.values():
-                    if sub.id == key:
-                        return sub
-                return None
-            def list_invoices(self, workspace_id: str) -> list[InvoiceRecord]:
-                return [inv for inv in self.invoices.values() if inv.workspace_id == workspace_id]
-            def create_invoice(self, invoice: InvoiceRecord) -> None:
-                self.invoices[invoice.id] = invoice
-        self.billing = _BillingRepo(self.invoices, self.plan_prices, self.subscriptions)
         self.webhook_events: dict[str, WebhookEventRecord] = {}
         self.refunds: dict[str, RefundRecord] = {}
         self.certificates: dict[str, CertificateRecord] = {}
         self.idempotency: dict[tuple[str, str, str], str] = {}
-        self.gateway = type("Gateway", (), {
-            "sign": lambda self, raw: "__HMAC_SIG__",
-            "verify_webhook": lambda self, headers, body: {"eventId": "test", "type": "payment.captured", "paymentId": "test", "orderId": "test", "status": "captured"},
-        })()
         # Simple namespace objects satisfying repository protocol requirements.
         class _IdentityRepo:
             def __init__(self, users): self.users = users
@@ -263,6 +251,10 @@ class InMemoryDemoRepository:
     def get_role_by_id(self, workspace_id: str, role_id: str) -> RoleRecord | None:
         role = self.roles.get(role_id)
         return role if role and role.workspace_id in {None, workspace_id} else None
+
+    @synchronized
+    def update_membership(self, membership: MembershipRecord) -> None:
+        self.memberships[membership.id] = membership
 
     @synchronized
     def list_members(self, workspace_id: str) -> list[MemberRecord]:
@@ -1340,6 +1332,17 @@ class InMemoryDemoRepository:
             (
                 item
                 for item in self.modules.values()
+                if item.course_id == course_id and item.status == "published"
+            ),
+            key=lambda item: item.position,
+        )
+
+    @synchronized
+    def list_public_lessons(self, course_id: str) -> list[LessonRecord]:
+        return sorted(
+            (
+                item
+                for item in self.lessons.values()
                 if item.course_id == course_id and item.status == "published"
             ),
             key=lambda item: item.position,

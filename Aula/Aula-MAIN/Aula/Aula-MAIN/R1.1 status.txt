@@ -1,0 +1,210 @@
+# AULA LMS — R1 to Current Status & R1.1 Completion Handover Report
+
+**Inspection basis:** I verified the new working directory `C:\Users\derao\Documents\LMS_Project\lms-project` directly: it contains the same code I inspected in this session (backend modules `admin, ai_assistant, completion, enrollments, groups, materials, mfa`; frontend routes `admin, ai, classrooms, materials`; migrations; `R1.1_CHANGELOG.md`, `HANDOVER.md`), and it is a git repository with uncommitted modifications matching the carried-over work. Detailed per-file inspection below was performed against that codebase during this session.
+
+---
+
+## 1. Executive Summary
+
+Aula is a multi-tenant LMS built as a monorepo: Next.js 16 frontend (`apps/web`) and FastAPI modular-monolith backend (`apps/api`) with an in-memory demo adapter and a PostgreSQL/Alembic persistence seam.
+
+- **R1 (Person 1): complete.** Workspaces, roles, demo auth, courses/lessons, progress, assessment attempt engine, grading, gradebook, materials. 16 backend tests.
+- **R1.1 (Person 2): substantially advanced, not complete.** All assigned backend features exist and are tested (AI summaries, AI question approval, gradebook CSV export, completion rules, bulk enrollment, TOTP MFA, admin/audit, usage metrics, Classrooms). Classrooms also have a full frontend connected to the live API. Remaining: several frontend surfaces, live PostgreSQL verification, Playwright E2E, staging.
+- **Current verification:** 38 backend tests pass; frontend TypeScript clean, ESLint 0 errors, production build 23 routes; classroom API contract 25/25 live checks; migration offline SQL render OK.
+- **Not verified:** live PostgreSQL/RLS, browser E2E, PostgreSQL repositories beyond Groups.
+- **R2: not started.**
+
+---
+
+## 2. R1 — Original Project (Person 1)
+
+**Backend** (`apps/api/app/modules/`): `kernel, identity, workspaces, entitlements, courses, access, learning, assessments, materials, demo`.
+- Demo-session auth (`lms_demo_session` HttpOnly cookie or bearer token), role impersonation.
+- `RequestContext(user_id, workspace_id, membership_id, role, permissions)`; `AccessService` is the single learner-content access decision.
+- Assessment engine: server deadlines (`deadline_at = started_at + duration`, capped by `available_until`), per-question versioned autosave (`409 stale_version`), `410 attempt_closed`, idempotent start/submit, objective grading, gradebook.
+- `InMemoryDemoRepository` (`apps/api/app/adapters/demo/repository.py`) implements every repository protocol; `Clock` injectable.
+- Models + `migrations/versions/0001_r1_core.py` (RLS via `app.workspace_id`/`app.user_id` transaction settings), offline-only.
+
+**Frontend** (`apps/web/src/app/`): dashboard, courses, course detail/curriculum, lesson player, assessments + runner, grades/gradebook, people, analytics (hardcoded), settings, login. State via `DemoProvider` (`src/components/providers/demo-provider.tsx`) + localStorage.
+
+**Limitations:** in-memory persistence, demo auth only, no live PostgreSQL, no real email/AI/payment providers.
+
+---
+
+## 3. R1.1 — Development Since R1 (Person 2)
+
+**Frontend platform:** dark mode (`theme`/`toggleTheme` in `demo-provider.tsx`, header toggle, `[data-theme="dark"]` overrides in `globals.css`); responsive system (`apps/web/src/app/styles/responsive.css` + globals breakpoints 1400→540px, sidebar drawer at 1100px); Materials reworked as Google Classroom *Classwork* (`apps/web/src/app/materials/page.tsx`); AI pages `ai/exam-generator`, `ai/tutor`, `ai/summaries`.
+
+**Classrooms (`apps/api/app/modules/groups/`):** `ClassroomService`, classroom router mounted at `/api/v1/workspaces/{workspace_id}/classrooms` (internal folder/model names kept as `groups`/`Group*` to avoid DB churn). Frontend: `apps/web/src/lib/api/{client,classrooms}.ts`, `app/classrooms/page.tsx`, `app/classrooms/[classroomId]/page.tsx`, sidebar entries. Cookie session bootstrapped by `ensureBackendSession(role)` in `client.ts`.
+
+**Backend features added:**
+| Feature | Module / files | APIs |
+|---------|---------------|------|
+| AI lesson summaries | `ai_assistant/{models,repository,schemas,service,router}.py` | `POST /courses/{id}/ai/summaries/generate`, `GET /courses/{id}/ai/summaries`, `GET/PUT /ai/summaries/{id}`, `POST /ai/summaries/{id}/publish` |
+| AI question approval → bank | same | `POST /courses/{id}/ai/exams/generate`, `POST /ai/exams/requests/{id}/approve`, `GET /courses/{id}/ai/questions/approved` |
+| Gradebook CSV export | `assessments/service.py`, `assessments/router.py` | `GET /courses/{id}/gradebook/export` |
+| Completion rules | `completion/` (models, repository, schemas, service, router) | `GET/POST /courses/{id}/completion-rule`, `GET /courses/{id}/completion-status` |
+| Bulk course enrollment | `enrollments/` (repository, schemas, service, router) | `POST /courses/{id}/enrollments/bulk/{preview,confirm}` |
+| TOTP MFA | `mfa/` (models, repository, schemas, service, router) | `/api/v1/auth/mfa/{setup,verify,status,challenge,validate}` |
+| Admin console / audit / usage | `admin/` (models, repository, schemas, service, router) | `/api/v1/admin/workspaces`, `/admin/workspaces/{id}/{suspend,reactivate}`, `/admin/audit-logs`, `/workspaces/{id}/usage` |
+
+**Database:** `migrations/versions/0002_r1_1_features.py` adds `groups`, `group_memberships` (composite FKs to `memberships(workspace_id,user_id)` and `groups(workspace_id,id)`), `ai_summaries`, `course_completion_rules`, `mfa_secrets`, `audit_logs` (append-only trigger, nullable `workspace_id`), `usage_metrics`, `users.is_platform_admin`, plus RLS policies. PostgreSQL `GroupRepository` in `apps/api/app/adapters/postgres/group_repository.py`.
+
+---
+
+## 4. Current Architecture and Codebase Guide
+
+```
+apps/api/app/
+  kernel/            # RequestContext, dependencies (workspace_context, require_permission, platform_admin), errors, clock, ids, database, settings
+  modules/<name>/    # models.py (dataclasses + SQLAlchemy), repository.py (Protocol), service.py, router.py, schemas.py
+  adapters/demo/     # InMemoryDemoRepository (all protocols, snapshot rollback)
+  adapters/llm/      # MockLLMProvider (implements ports.providers.LLMProvider)
+  adapters/postgres/ # PostgreSQLGroupRepository
+  ports/providers.py # email/storage/LLM/payment protocols
+  container.py       # composition root
+  main.py            # create_app + router registration
+apps/api/migrations/versions/{0001_r1_core,0002_r1_1_features}.py
+apps/api/tests/      # conftest.py (FrozenClock, client, student auth, workspace_url), 6 suites
+apps/web/src/
+  app/<route>/page.tsx + styles/*.css + globals.css
+  components/{layout,providers,ui}/
+  lib/{types,demo-data,utils}.ts + lib/api/{client,classrooms,summaries,admin}.ts
+```
+
+- **API communication:** frontend backend-connected pages call `lib/api/client.ts` → `http://localhost:8000` (via `NEXT_PUBLIC_API_URL`) with `credentials: "include"`; local demo pages use `DemoProvider` state.
+- **Authentication:** demo bootstrap sets `lms_demo_session`; `extract_session_token()` accepts cookie or bearer.
+- **Tenant isolation:** every repository method filters `workspace_id`; PostgreSQL RLS via transaction-local settings; cross-tenant access returns 404.
+- **AI provider:** `LLMProvider.generate_structured(capability, prompt, schema)`; `MockLLMProvider` returns deterministic draft content.
+- **Run locally:** backend `cd apps/api; python -m uvicorn app.main:app --port 8000`; frontend `cd apps/web; npm run dev` (port 3000). Config in `apps/api/app/kernel/settings.py` (`LMS_DEMO_MODE`, `LMS_DATABASE_URL`, `LMS_CORS_ORIGINS`, `MFA_ENCRYPTION_KEY`).
+
+---
+
+## 5. Feature-by-Feature Implementation Status
+
+| Feature | Status | Implemented | Frontend | Backend | APIs | Tests | Remains |
+|---------|--------|-------------|----------|---------|------|-------|---------|
+| Classroom mgmt | **COMPLETE AND VERIFIED** (in-memory) | CRUD, roster, bulk, CSV import, search, pagination | `app/classrooms/*`, `lib/api/classrooms.ts` | `modules/groups/*` | 10 endpoints | 9 pytest + live contract | PostgreSQL persistence; browser E2E |
+| AI lesson summaries | **IMPLEMENTED BUT NOT FULLY VERIFIED** | Generate→edit→publish; student visibility | `app/ai/summaries/page.tsx` | `ai_assistant/*` | 5 endpoints | 1 pytest | Browser verification |
+| AI question approval/bank | **PARTIALLY IMPLEMENTED** | Approve copies to question bank; bank listing | Generator page is demo-state | `ai_assistant/*` | 3 endpoints | 1 pytest | Wire generator UI to real approval |
+| Gradebook CSV export | **PARTIALLY IMPLEMENTED** | CSV endpoint; button wired with fallback | `app/grades/page.tsx` | `assessments/*` | 1 endpoint | 3 pytest | Verify download in browser |
+| Completion rules | **PARTIALLY IMPLEMENTED** | Rules + derived status | None | `completion/*` | 3 endpoints | 1 pytest | Faculty config UI; student status UI |
+| Bulk enrollment CSV | **PARTIALLY IMPLEMENTED** | Preview/confirm, tokens, invitations | None | `enrollments/*` | 2 endpoints | 1 pytest | Full UI workflow |
+| TOTP MFA | **PARTIALLY IMPLEMENTED** | Setup/verify/challenge/validate, recovery, rate limit | None | `mfa/*` | 5 endpoints | 2 pytest | Enrollment + challenge screens |
+| Admin console | **IMPLEMENTED BUT NOT FULLY VERIFIED** | Workspaces, suspend/reactivate, audit API; `/admin` page | `app/admin/page.tsx` | `admin/*` | 5 endpoints | 2 pytest | Plan management per Blueprint; browser check |
+| Usage dashboard/quota | **IMPLEMENTED BUT NOT FULLY VERIFIED** | Real metrics, warnings, daily snapshots | Shown in `/admin` | `admin/*` | 1 endpoint | part of 2 | Workspace analytics page integration |
+| PostgreSQL repositories | **PARTIALLY IMPLEMENTED** | Groups repository only | n/a | `adapters/postgres/*` | n/a | Import check | Remaining modules; container wiring |
+| RLS/tenant isolation | **BLOCKED BY EXTERNAL DEPENDENCY** | Migration with RLS written, offline-rendered | n/a | `0002_r1_1_features.py` | n/a | In-memory isolation tests only | Live PostgreSQL server + non-owner role tests |
+
+---
+
+## 6. Testing and Verification Results
+
+| Check | Result | Executed? |
+|-------|--------|-----------|
+| Backend pytest | **38 passed** (16 R1 + 9 `test_classrooms.py` + 13 `test_r1_1_features.py`) | ✅ Yes |
+| Frontend TypeScript (`tsc --noEmit`) | Clean | ✅ Yes |
+| ESLint | 0 errors (warnings only) | ✅ Yes |
+| Production build (`next build`) | Success, 23 routes | ✅ Yes |
+| Classroom API contract (live uvicorn, cookie jar) | 25/25 checks | ✅ Yes |
+| Migration offline SQL render (`alembic upgrade head --sql`) | Success, all tables present | ✅ Yes |
+| PostgreSQL repository | Import + protocol-method presence only | ⚠️ Partial |
+| Live PostgreSQL RLS | Not run — no server available | ❌ No |
+| Browser-level UI verification | Not run | ❌ No |
+| Playwright E2E | Not run (no new specs) | ❌ No |
+
+---
+
+## 7. Remaining Work — Person A
+
+1. Provision PostgreSQL 16; set `LMS_DATABASE_URL`; apply `0002_r1_1_features` (and `0001_r1_core`).
+2. Implement remaining PostgreSQL repositories (workspaces, courses, access, learning, assessments, materials, ai_assistant, completion, enrollments, mfa, admin) against existing protocols; wire via `container.py` with a session factory.
+3. Run RLS/tenant-isolation tests under a **non-owner** role (cross-workspace SELECT blocked; classroom cannot contain a foreign-workspace user).
+4. Finish admin console details per Blueprint (plan management), extend usage/quota into the workspace analytics page, MFA frontend.
+
+## 8. Remaining Work — Person B
+
+1. **MFA screens** (`apps/web/src/app/settings/security` or new page): setup → QR/secret → verify → show recovery codes; login challenge (TOTP or recovery). Connect `/auth/mfa/*`.
+2. **Completion rules UI**: faculty configuration form + student status view; connect `/courses/{id}/completion-rule` and `/completion-status`.
+3. **Bulk enrollment UI**: CSV upload → preview → confirm → result report; connect `/enrollments/bulk/preview|confirm`.
+4. **AI approval UI**: wire `ai/exam-generator` to `generate → approve → question bank` endpoints.
+
+## 9. Remaining Shared Work
+
+- Playwright E2E: classroom creation/membership/CSV, AI review/approval, gradebook export, completion, bulk enrollment, admin, usage, MFA.
+- Browser-level verification of all backend-connected pages.
+- Regression run of R1 journeys.
+- Code review Person 1 ↔ Person 2; integration testing; staging; pilot feedback.
+
+## 10. External Dependencies
+
+| Dependency | Blocks | Locally doable meanwhile |
+|-----------|--------|--------------------------|
+| PostgreSQL server | RLS + PG repo verification | Migration code (done), repository code, integration tests written to run when DB exists |
+| KMS | Production MFA key | Env-based dev key `MFA_ENCRYPTION_KEY` (done) |
+| Real AI provider | Production AI quality | Mock provider behind `LLMProvider` (done) |
+| Email provider | Real invitations | Stubbed delivery (existing) |
+| Staging infra / pilot users | Deployment + feedback | Local integration tests |
+
+---
+
+## 11. Unresolved Decisions
+
+| Decision | Context | Status | Who confirms |
+|----------|---------|--------|--------------|
+| Faculty/admin permission mapping | Only Owner role has `member.manage`/`member.invite`; demo maps faculty→owner | Unresolved; Blueprint role matrix needed | Person 1 / product owner |
+| MFA enforcement policy | Who must enroll (owners/admins required; students optional?) | Partially specified | Product owner |
+| Completion calculation semantics | `min_progress_pct` combined with all-lessons/all-assessments; default rule | Implemented defaults; needs confirmation | Person 1 |
+| Bulk enrollment duplicate handling | Existing member not enrolled → enroll; non-member → invitation | Implemented; confirm | Person 1 |
+| AI approval → publishing flow | Approved questions in bank; faculty attaches manually | Implemented; confirm UX | Person 1 |
+| PostgreSQL app role/RLS | Non-owner role name and grants | Not configured | Person A + Person 1 |
+
+---
+
+## 12. Prioritized R1.1 Completion Roadmap
+
+| # | Priority | Owner | Task | Dependencies | Verify by |
+|---|----------|-------|------|--------------|-----------|
+| 1 | P0 | Person A | PostgreSQL up + apply migrations | Server available | Alembic runs; tables exist |
+| 2 | P0 | Person A | RLS/isolation tests non-owner role | #1 | pytest cross-tenant suite |
+| 3 | P0 | Person B | MFA frontend (enroll + challenge) | MFA backend exists | Browser flow |
+| 4 | P1 | Person B | Completion rules + status UI | Completion backend | Browser flow |
+| 5 | P1 | Person B | Bulk enrollment UI | Enrollment backend | Browser flow |
+| 6 | P1 | Person B | AI approval UI wiring | AI backend | Browser flow |
+| 7 | P1 | Person A | Remaining PG repositories + container wiring | #1 | Integration tests |
+| 8 | P2 | Shared | Playwright E2E | #3–#6 | `playwright test` |
+| 9 | P2 | Shared | Code review, integration, staging | All above | Staging run |
+
+---
+
+## 13. R1.1 Definition of Done
+
+**Functional/frontend:** every R1.1 feature usable end-to-end in the browser; no demo-state substitutes where backend APIs exist.
+**Integration:** frontend contracts match backend schemas; in-memory and PostgreSQL adapters satisfy identical protocols.
+**Database/security:** migrations applied; RLS verified under a non-owner role; classroom membership cannot cross workspaces or bypass course access.
+**Automated testing:** all backend suites pass; new feature tests; Playwright critical journeys pass.
+**Release readiness:** lint/build clean; staging verified; code review signed off.
+
+**May be deferred without blocking the milestone** (interfaces/mocks/tests exist): real AI provider, KMS, email provider, staging infrastructure and pilot users.
+
+---
+
+## 14. R2 Scope Boundary (not started)
+
+R2: payments/checkout, public course catalog, certificates, paid plans/subscription capabilities. Payment-provider choice and commercial entitlement decisions belong to R2 preparation, not R1.1. R3: settlement/payouts.
+
+---
+
+## 15. Recommended Immediate Next Task
+
+**Wire the MFA frontend enrollment and login-challenge screens** to `/api/v1/auth/mfa/{setup,verify,status,challenge,validate}` (backend is complete and tested). In parallel, Person A should bring up PostgreSQL and apply the migrations so RLS verification can begin.
+
+---
+
+## Handover Instruction
+
+The next developer should first open `apps/api/app/modules/groups/` (Classrooms) and `apps/api/app/modules/mfa/` to understand the established module pattern, then inspect `apps/web/src/lib/api/client.ts` and `apps/web/src/app/classrooms/[classroomId]/page.tsx` as the reference for backend-connected frontend code. Implement the MFA screens next, then completion rules, bulk enrollment and AI approval UIs, verifying each against its backend with `python -m pytest -q` (in `apps/api`) and `next build` (in `apps/web`) plus a manual browser check.
+
+**Must not modify:** R1 modules and their 16 tests, approved R1.1 scope, the modular-monolith architecture and stack, the separation of membership/enrollment/access grants, `AccessService`, the AI draft-until-approved rule, the internal `groups`/`Group*` naming compatibility decision, `0001_r1_core.py`, or the MFA security design (AES-256-GCM, argon2id, 10 recovery codes, single-use challenges) without approval.
+
+**Verify your work by:** running the backend suite (38 tests currently), the frontend TypeScript/ESLint/build checks, exercising the API against a running uvicorn with a cookie session, and only then marking a feature anything better than *partially implemented*.

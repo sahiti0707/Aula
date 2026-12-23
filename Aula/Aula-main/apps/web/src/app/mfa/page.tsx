@@ -30,6 +30,7 @@ export default function MfaPage() {
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [lastVerified, setLastVerified] = useState<string | null>(null);
   const [recoveryCodesUsed, setRecoveryCodesUsed] = useState<number>(0);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [isSettingUp, setIsSettingUp] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isChallenging, setIsChallenging] = useState(false);
@@ -52,8 +53,26 @@ export default function MfaPage() {
     initMfa();
   }, [notify]);
 
-  function handleSetupClick() {
-    setSetupOpen(true);
+  async function handleSetupClick() {
+    setIsSettingUp(true);
+    try {
+      const resp = await fetch("/api/v1/auth/mfa/setup", {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!resp.ok) throw new Error(`Setup failed (${resp.status})`);
+      const data = await resp.json();
+      setSecret(data.secret);
+      setQrCode(
+        data.qr_svg ? `data:image/svg+xml;utf8,${encodeURIComponent(data.qr_svg)}` : "",
+      );
+      setRecoveryCodes([]);
+      setSetupOpen(true);
+    } catch (err) {
+      notify("MFA setup failed", err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setIsSettingUp(false);
+    }
   }
 
   function handleChallengeClick() {
@@ -81,10 +100,33 @@ export default function MfaPage() {
   }
 
   async function handleSetupSubmit() {
+    if (!code) {
+      notify("Enter code", "Enter the 6-digit code from your authenticator app.");
+      return;
+    }
     setIsSettingUp(true);
-    notify("MFA setup", "Scan the QR code or enter the secret below with your authenticator app (Google Authenticator, Authy, etc.).");
-    setSetupOpen(false);
-    setIsSettingUp(false);
+    try {
+      const resp = await fetch("/api/v1/auth/mfa/verify", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data?.error?.message || `Verification failed (${resp.status})`);
+      }
+      setRecoveryCodes(data.recovery_codes || []);
+      setMfaEnabled(true);
+      setLastVerified(new Date().toISOString());
+      setSetupOpen(false);
+      setCode("");
+      notify("MFA enabled", "Save your recovery codes somewhere safe.");
+    } catch (err) {
+      notify("MFA verification failed", err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setIsSettingUp(false);
+    }
   }
 
   async function handleVerifySubmit() {
@@ -120,22 +162,25 @@ export default function MfaPage() {
   }
 
   async function handleChallengeVerify(isTotp: boolean) {
-    if (!code) return;
+    if (!code || !challengeToken) return;
     setIsVerifying(true);
     try {
-      const resp = await fetch(isTotp
-        ? "/api/v1/auth/mfa/validate"
-        : "/api/v1/auth/mfa/verify", {
-          method: "POST",
-          credentials: "include",
-          body: JSON.stringify({code, recovery_code: isTotp ? undefined : code}),
-        });
+      const body = isTotp
+        ? { challenge_token: challengeToken, code }
+        : { challenge_token: challengeToken, recovery_code: code };
+      const resp = await fetch("/api/v1/auth/mfa/validate", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
       const data = await resp.json();
-      if (data.status === "verified") {
+      if (resp.ok) {
         setMfaEnabled(true);
         setLastVerified(new Date().toISOString());
         notify("MFA verified", "Your identity has been verified successfully.");
         setChallengeOpen(false);
+        setCode("");
         const resp2 = await fetch("/api/v1/auth/mfa/status", {
           credentials: "include",
         });
@@ -143,7 +188,10 @@ export default function MfaPage() {
         setMfaEnabled(data2.enabled);
         setLastVerified(data2.verified_at || null);
       } else {
-        notify("MFA verification failed", "Invalid code. Please try again.");
+        notify(
+          "MFA verification failed",
+          data?.error?.message || "Invalid code. Please try again.",
+        );
       }
     } finally {
       setIsVerifying(false);
@@ -221,6 +269,17 @@ export default function MfaPage() {
                   Copy Secret
                 </button>
               </div>
+              <div className="mt-3">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="Enter 6-digit code"
+                  className="w-full rounded-md border p-2 mb-2 text-sm"
+                />
+              </div>
               <div className="mt-4">
                 <button
                   onClick={handleSetupSubmit}
@@ -268,9 +327,9 @@ export default function MfaPage() {
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   >
                     <path d="M20 21v2a2 2 0 0 1-2 2H10a8 8 0 0 0-8 8v-2" />
                     <path d="M20 6L9 12a7 7 0 0 0 0 14" />
@@ -287,9 +346,9 @@ export default function MfaPage() {
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   >
                     <path d="M13 2L1 12h4l10 10" />
                   </svg>
@@ -330,6 +389,19 @@ export default function MfaPage() {
               {lastVerified && (
                 <p>Last verified: {formatDateTime(lastVerified)}</p>
               )}
+            </div>
+          )}
+          {recoveryCodes.length > 0 && (
+            <div className="mt-4 p-4 bg-yellow-50 rounded-lg">
+              <h3 className="font-medium mb-2">Recovery codes</h3>
+              <p className="text-sm text-muted mb-2">
+                Store these somewhere safe. Each code can be used once.
+              </p>
+              <div className="grid grid-cols-2 gap-1 font-mono text-sm">
+                {recoveryCodes.map((item) => (
+                  <span key={item}>{item}</span>
+                ))}
+              </div>
             </div>
           )}
           {recoveryCodesUsed > 0 && (

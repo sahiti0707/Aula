@@ -14,7 +14,7 @@ class CatalogService:
 
     def _item(self, course, product: ProductRecord) -> CatalogItem:
         return CatalogItem(
-            id=product.id,
+            id=course.id,
             workspace_id=course.workspace_id,
             title=course.title,
             summary=course.summary,
@@ -41,15 +41,12 @@ class CatalogService:
         product = self.repository.get_product_for_course(course_id)
         if course is None or product is None:
             raise APIError(404, "not_found", "Catalog item not found.")
+        lessons = self.repository.list_public_lessons(course_id)
         modules = [
             CatalogModule(
                 id=module.id,
                 title=module.title,
-                lesson_count=sum(
-                    1
-                    for lesson in self.repository.list_public_modules(course_id)
-                    if lesson.module_id == module.id
-                ),
+                lesson_count=sum(1 for lesson in lessons if lesson.module_id == module.id),
             )
             for module in self.repository.list_public_modules(course_id)
         ]

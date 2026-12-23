@@ -187,3 +187,14 @@
 **Both servers running** at `127.0.0.1:3000` and `127.0.0.1:8000`.
 
 *Report generated: December 18, 2026*
+
+---
+
+## PostgreSQL Repository Status (Dec 21, 2026)
+
+See `R2_POSTGRES_REPOSITORY_PLAN.md` for details.
+
+- **Backend test suite:** 70/70 passing (in-memory demo adapter).
+- **Implemented SQL adapters:** `PostgreSQLAccessRepository` (access/purchase grants), `PostgreSQLEntitlementRepository` (plan features), `PostgreSQLGroupRepository` (pre-existing).
+- **Blocked SQL adapters:** `commerce`, `payments`, `billing`, `catalog`, `certificates` — these modules have repository protocols but **no SQLAlchemy ORM models and no migration tables**, so they cannot be implemented without new models and migrations.
+- **Not verified:** no PostgreSQL server was available; RLS, migrations, SQL query behaviour, transactions and concurrency remain unverified. Only protocol conformance is tested.

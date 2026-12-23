@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Protocol
+
+from app.modules.billing.models import InvoiceRecord, PlanPriceRecord, SubscriptionRecord
+
+
+class BillingRepository(Protocol):
+    @contextmanager
+    def transaction(self) -> Iterator[None]: ...
+
+    def list_plan_prices(self) -> list[PlanPriceRecord]: ...
+
+    def get_plan_price(self, code: str) -> PlanPriceRecord | None: ...
+
+    def get_subscription(self, workspace_id: str) -> SubscriptionRecord | None: ...
+
+    def save_subscription(self, subscription: SubscriptionRecord) -> None: ...
+
+    def find_subscription_by_idempotency(self, user_id: str, key: str) -> SubscriptionRecord | None: ...
+
+    def list_invoices(self, workspace_id: str) -> list[InvoiceRecord]: ...
+
+    def create_invoice(self, invoice: InvoiceRecord) -> None: ...

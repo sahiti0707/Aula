@@ -35,6 +35,10 @@ class MembersResponse(BaseModel):
     next_cursor: str | None = None
 
 
+class MemberRoleUpdate(BaseModel):
+    role: Literal["admin", "faculty", "student"]
+
+
 class InvitationCreate(BaseModel):
     emails: list[str] = Field(min_length=1, max_length=25)
     role: Literal["admin", "faculty", "student"] = "student"

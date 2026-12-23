@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   CloudUpload,
@@ -22,6 +22,16 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { cn, formatDate } from "@/lib/utils";
 import type { Material } from "@/lib/types";
+import {
+  listMaterials,
+  getMaterial,
+  createMaterial,
+  updateMaterial,
+  deleteMaterial,
+  type MaterialPublic,
+  type MaterialCreateRequest,
+  type MaterialUpdateRequest,
+} from "@/lib/api/materials";
 
 const TYPE_ICONS: Record<string, typeof FileText> = {
   file: FileText,
@@ -63,18 +73,37 @@ function MaterialTypeIcon({ materialType }: { materialType: string }) {
 export default function MaterialsPage() {
   const {
     role,
-    materials,
     courses,
     modules,
     notify,
-    uploadMaterial,
-    updateMaterial,
-    deleteMaterial,
   } = useDemo();
   const [query, setQuery] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-  const [editingMaterial, setEditingMaterial] = useState<Material | null>(null);
+  const [editingMaterial, setEditingMaterial] = useState<MaterialPublic | null>(null);
   const [activeTab, setActiveTab] = useState<"all" | "file" | "link" | "youtube" | "text">("all");
+  const [materials, setMaterials] = useState<MaterialPublic[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
+
+  const loadMaterials = async () => {
+    if (!courseId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await listMaterials(courseId);
+      setMaterials(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load materials.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadMaterials();
+  }, [courseId]);
 
   const visibleMaterials = materials.filter((item) => {
     const matchesQuery = `${item.title} ${item.description ?? ""}`.toLowerCase().includes(query.toLowerCase());
@@ -85,8 +114,8 @@ export default function MaterialsPage() {
   const canPost = role === "faculty" || role === "admin";
 
   // Group materials by module
-  const materialsByModule = new Map<string, Material[]>();
-  const noModuleMaterials: Material[] = [];
+  const materialsByModule = new Map<string, MaterialPublic[]>();
+  const noModuleMaterials: MaterialPublic[] = [];
 
   visibleMaterials.forEach((m) => {
     if (m.moduleId) {
@@ -104,6 +133,74 @@ export default function MaterialsPage() {
   };
 
   const filterTypes = ["all", "file", "link", "youtube", "text"] as const;
+
+  const handleCreate = async (input: {
+    courseId: string;
+    moduleId: string | null;
+    lessonId: string | null;
+    title: string;
+    description: string | null;
+    materialType: "file" | "link" | "youtube" | "text";
+    contentType: string | null;
+    sizeBytes: number;
+    storageKey: string | null;
+    externalUrl: string | null;
+  }) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const created = await createMaterial(courseId, {
+        courseId: input.courseId,
+        moduleId: input.moduleId,
+        lessonId: input.lessonId,
+        title: input.title,
+        description: input.description,
+        materialType: input.materialType,
+        contentType: input.contentType,
+        sizeBytes: input.sizeBytes,
+        storageKey: input.storageKey,
+        externalUrl: input.externalUrl,
+      });
+      setMaterials((prev) => [created, ...prev]);
+      setShowCreate(false);
+      setEditingMaterial(null);
+      notify("Material posted", "Your material is now available to learners.", "success");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to post material.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdate = async (materialId: string, changes: MaterialUpdateRequest) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const updated = await updateMaterial(materialId, changes);
+      setMaterials((prev) => prev.map((m) => (m.id === materialId ? updated : m)));
+      setEditingMaterial(null);
+      notify("Material updated", "Your changes have been saved.", "success");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update material.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDelete = async (materialId: string) => {
+    if (!confirm("Are you sure you want to delete this material?")) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await deleteMaterial(materialId);
+      setMaterials((prev) => prev.filter((m) => m.id !== materialId));
+      notify("Material deleted", "The material has been removed.", "success");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete material.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -139,6 +236,12 @@ export default function MaterialsPage() {
         }
       />
 
+      {error && (
+        <div className="p-3 rounded-md bg-red-50 border border-red-100 text-red-700 text-sm mb-4">
+          {error}
+        </div>
+      )}
+
       {/* Filter chips */}
       <div className="flex flex-wrap gap-2">
         {filterTypes.map((type) => (
@@ -167,7 +270,7 @@ export default function MaterialsPage() {
       {/* Materials organized by topic/module */}
       <div className="space-y-4">
         {noModuleMaterials.length > 0 && (
-          <TopicSection title="No topic" moduleId={undefined} materials={noModuleMaterials} canPost={canPost} onEdit={setEditingMaterial} onDelete={deleteMaterial} />
+          <TopicSection title="No topic" moduleId={undefined} materials={noModuleMaterials} canPost={canPost} onEdit={setEditingMaterial} onDelete={handleDelete} />
         )}
 
         {Array.from(materialsByModule.entries()).map(([moduleId, moduleMaterials]) => (
@@ -178,7 +281,7 @@ export default function MaterialsPage() {
             materials={moduleMaterials}
             canPost={canPost}
             onEdit={setEditingMaterial}
-            onDelete={deleteMaterial}
+            onDelete={handleDelete}
           />
         ))}
 
@@ -206,7 +309,7 @@ export default function MaterialsPage() {
       </div>
 
       {/* Create/Edit Material Dialog */}
-      {showCreate || editingMaterial ? (
+      {showCreate || editingMaterial !== null ? (
         <MaterialCreateDialog
           open={showCreate || editingMaterial !== null}
           onClose={() => { setShowCreate(false); setEditingMaterial(null); } }
@@ -215,9 +318,31 @@ export default function MaterialsPage() {
           initialMaterial={editingMaterial ?? null}
           onSave={(input) => {
             if (editingMaterial) {
-              updateMaterial(editingMaterial.id, input);
+              handleUpdate(editingMaterial.id, {
+                title: input.title,
+                description: input.description,
+                moduleId: input.moduleId,
+                lessonId: input.lessonId,
+                materialType: input.materialType,
+                contentType: input.contentType,
+                sizeBytes: input.sizeBytes,
+                storageKey: input.storageKey,
+                externalUrl: input.externalUrl,
+                status: undefined,
+              });
             } else {
-              uploadMaterial(input);
+              handleCreate({
+                courseId: input.courseId,
+                moduleId: input.moduleId,
+                lessonId: input.lessonId,
+                title: input.title,
+                description: input.description,
+                materialType: input.materialType,
+                contentType: input.contentType,
+                sizeBytes: input.sizeBytes,
+                storageKey: input.storageKey,
+                externalUrl: input.externalUrl,
+              });
             }
             setShowCreate(false);
             setEditingMaterial(null);
@@ -240,9 +365,9 @@ function TopicSection({
 }: {
   title: string;
   moduleId: string | undefined;
-  materials: Material[];
+  materials: MaterialPublic[];
   canPost: boolean;
-  onEdit: (material: Material | null) => void;
+  onEdit: (material: MaterialPublic | null) => void;
   onDelete: (id: string) => void;
 }) {
   return (
@@ -274,7 +399,7 @@ function MaterialCard({
   onEdit,
   onDelete,
 }: {
-  material: Material;
+  material: MaterialPublic;
   canPost: boolean;
   onEdit: () => void;
   onDelete: () => void;
@@ -355,7 +480,7 @@ function MaterialCreateDialog({
   onClose: () => void;
   courses: { id: string; title: string; code: string }[];
   modules: { id: string; title: string; course_id: string }[];
-  initialMaterial: Material | null;
+  initialMaterial: MaterialPublic | null;
   onSave: (input: {
     courseId: string;
     moduleId: string | null;

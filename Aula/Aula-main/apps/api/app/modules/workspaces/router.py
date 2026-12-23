@@ -9,6 +9,8 @@ from app.kernel.dependencies import get_container, require_permission, workspace
 from app.modules.workspaces.schemas import (
     InvitationCreate,
     InvitationCreateResponse,
+    MemberPublic,
+    MemberRoleUpdate,
     MembersResponse,
     WorkspacePublic,
 )
@@ -33,6 +35,19 @@ def members(
     container=Depends(get_container),
 ) -> MembersResponse:
     return container.workspaces.list_members(context)
+
+
+@router.patch(
+    "/members/{user_id}",
+    response_model=MemberPublic,
+)
+def update_member(
+    user_id: str,
+    payload: MemberRoleUpdate,
+    context: Annotated[RequestContext, Depends(require_permission("member.manage"))],
+    container=Depends(get_container),
+) -> MemberPublic:
+    return container.workspaces.update_member_role(context, user_id, payload.role)
 
 
 @router.post(

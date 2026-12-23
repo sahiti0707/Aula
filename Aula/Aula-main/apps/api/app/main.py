@@ -78,8 +78,10 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(demo_router, prefix="/api/v1")
     app.include_router(catalog_router, prefix="/api/v1/public")
-    app.include_router(commerce_router, prefix="/api/v1/public")
-    app.include_router(payments_router, prefix="/api/v1/public")
+    # commerce/payments routers already declare "/public/..." paths, so mount
+    # them at /api/v1 (not /api/v1/public) to avoid a doubled "/public/public".
+    app.include_router(commerce_router, prefix="/api/v1")
+    app.include_router(payments_router, prefix="/api/v1")
     app.include_router(billing_router, prefix="/api/v1/workspaces/{workspace_id}")
     app.include_router(certificates_router, prefix="/api/v1/workspaces/{workspace_id}")
     tenant_prefix = "/api/v1/workspaces/{workspace_id}"

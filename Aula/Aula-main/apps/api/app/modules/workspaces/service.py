@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import timedelta
 
 from app.kernel.clock import Clock
@@ -76,6 +76,35 @@ class WorkspaceService:
         return [
             MemberPublic(**asdict(member)) for member in self.repository.list_members(workspace_id)
         ]
+
+    def update_member_role(
+        self, context: RequestContext, user_id: str, role_key: str
+    ) -> MemberPublic:
+        if not context.can("member.manage"):
+            raise APIError(403, "permission_denied", "You cannot manage workspace members.")
+        role = self.repository.get_role(context.workspace_id, role_key)
+        if role is None:
+            raise APIError(422, "validation_error", "The requested role is not available.")
+        membership = self.repository.get_membership(context.workspace_id, user_id)
+        if membership is None:
+            raise APIError(404, "not_found", "Member not found.")
+        if membership.role == "owner":
+            raise APIError(403, "permission_denied", "The workspace owner role cannot be changed.")
+        with self.repository.transaction():
+            self.repository.update_membership(
+                replace(membership, role_id=role.id, role=role.key)
+            )
+        member = next(
+            (
+                item
+                for item in self.repository.list_members(context.workspace_id)
+                if item.user_id == user_id
+            ),
+            None,
+        )
+        if member is None:
+            raise APIError(404, "not_found", "Member not found.")
+        return MemberPublic(**asdict(member))
 
     def invite(
         self, context: RequestContext, payload: InvitationCreate

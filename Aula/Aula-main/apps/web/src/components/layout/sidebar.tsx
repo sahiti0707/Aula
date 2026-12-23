@@ -48,6 +48,7 @@ const facultyNav = [
   { href: "/classrooms", label: "Classrooms", icon: Users },
   { href: "/materials", label: "Materials", icon: FileText },
   { href: "/ai/exam-generator", label: "AI Exam Generator", icon: Sparkles },
+  { href: "/ai/question-bank", label: "Question Bank", icon: ShieldCheck },
   { href: "/ai/summaries", label: "AI Summaries", icon: FileText },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheck },

@@ -1,57 +1,126 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, MessageSquarePlus, Send, Sparkles, UserRound } from "lucide-react";
+import { Bot, Loader2, MessageSquarePlus, Send, Sparkles, UserRound } from "lucide-react";
 import { useDemo } from "@/components/providers/demo-provider";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  createTutorSession,
+  listBackendCourses,
+  listTutorMessages,
+  listTutorSessions,
+  sendTutorMessage,
+  type TutorMessage,
+  type TutorSession,
+} from "@/lib/api/ai";
 import { cn } from "@/lib/utils";
 
+type BackendCourse = { id: string; title: string };
+
 export default function AITutorPage() {
-  const {
-    role,
-    courses,
-    aiChatSessions,
-    aiChatMessages,
-    createAIChatSession,
-    sendAIMessage,
-  } = useDemo();
+  const { role, notify } = useDemo();
+  const [courses, setCourses] = useState<BackendCourse[]>([]);
+  const [courseId, setCourseId] = useState<string>("");
+  const [sessions, setSessions] = useState<TutorSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<TutorMessage[]>([]);
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const canTutor = role === "student";
-
-  // Derive the active session instead of storing it in state (avoids setState-in-effect).
   const selectedSession =
-    aiChatSessions.find((session) => session.id === activeSessionId) ??
-    aiChatSessions[0] ??
-    null;
-
-  // Messages belong to a session, so a new session always starts empty.
-  const sessionMessages = selectedSession
-    ? aiChatMessages.filter((entry) => entry.sessionId === selectedSession.id)
+    sessions.find((session) => session.id === activeSessionId) ?? sessions[0] ?? null;
+  const selectedSessionId = selectedSession?.id ?? null;
+  const visibleMessages = selectedSession
+    ? messages.filter((entry) => entry.sessionId === selectedSession.id)
     : [];
   const sessionCourse = courses.find((course) => course.id === selectedSession?.courseId);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [selectedSession?.id, sessionMessages.length]);
+  }, [selectedSessionId, visibleMessages.length]);
 
-  function startSession() {
-    const course = courses.find((item) => item.id === "course-hci") ?? courses[0];
-    const session = createAIChatSession(course?.id ?? "course-hci", "New tutoring session");
-    setActiveSessionId(session.id);
-    setMessage("");
+  useEffect(() => {
+    if (!canTutor) return;
+    let active = true;
+    listBackendCourses()
+      .then((items) => {
+        if (!active) return;
+        setCourses(items);
+        setCourseId((current) => current || items[0]?.id || "");
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load courses.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [canTutor]);
+
+  useEffect(() => {
+    if (!canTutor || !courseId) return;
+    let active = true;
+    listTutorSessions(courseId)
+      .then((items) => {
+        if (!active) return;
+        setSessions(items);
+        setActiveSessionId((current) => current ?? items[0]?.id ?? null);
+      })
+      .catch(() => {
+        /* surfaced when starting a session */
+      });
+    return () => {
+      active = false;
+    };
+  }, [canTutor, courseId]);
+
+  useEffect(() => {
+    if (!selectedSessionId) return;
+    let active = true;
+    listTutorMessages(selectedSessionId)
+      .then((items) => {
+        if (active) setMessages(items);
+      })
+      .catch(() => {
+        if (active) setMessages([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSessionId]);
+
+  async function startSession() {
+    if (!courseId) return;
+    setBusy(true);
+    try {
+      const session = await createTutorSession(courseId, "New tutoring session");
+      setSessions((current) => [session, ...current]);
+      setActiveSessionId(session.id);
+      setMessage("");
+    } catch (err) {
+      notify("Could not start session", err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function handleSend(event: FormEvent) {
+  async function handleSend(event: FormEvent) {
     event.preventDefault();
     const text = message.trim();
     if (!text || !selectedSession) return;
-    sendAIMessage(selectedSession.id, text);
-    setMessage("");
-    setActiveSessionId(selectedSession.id);
+    setBusy(true);
+    try {
+      const created = await sendTutorMessage(selectedSession.id, selectedSession.courseId, text);
+      setMessages((current) => [...current, ...created]);
+      setMessage("");
+    } catch (err) {
+      notify("Message failed", err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (!canTutor) {
@@ -78,12 +147,14 @@ export default function AITutorPage() {
         title="AI tutor"
         description="Ask questions about your course material and get instant help."
         actions={
-          <button type="button" className="button button-primary" onClick={startSession}>
-            <MessageSquarePlus size={17} />
+          <button type="button" className="button button-primary" onClick={startSession} disabled={busy || !courseId}>
+            {busy ? <Loader2 size={17} className="animate-spin" /> : <MessageSquarePlus size={17} />}
             New session
           </button>
         }
       />
+
+      {error && <div className="commerce-error">{error}</div>}
 
       <div className="tutor-layout">
         <aside className="panel tutor-sessions">
@@ -91,27 +162,24 @@ export default function AITutorPage() {
             <Sparkles size={16} />
             <span>Your sessions</span>
           </div>
-          {aiChatSessions.length === 0 ? (
+          {sessions.length === 0 ? (
             <p className="tutor-no-sessions">No sessions yet. Start one to begin.</p>
           ) : (
             <div className="tutor-session-list">
-              {aiChatSessions.map((session) => {
-                const count = aiChatMessages.filter((entry) => entry.sessionId === session.id).length;
-                return (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() => setActiveSessionId(session.id)}
-                    className={cn("tutor-session-button", session.id === selectedSession?.id && "active")}
-                  >
-                    <Bot size={16} />
-                    <span className="tutor-session-copy">
-                      <strong>{session.title}</strong>
-                      <small>{count} {count === 1 ? "message" : "messages"}</small>
-                    </span>
-                  </button>
-                );
-              })}
+              {sessions.map((session) => (
+                <button
+                  key={session.id}
+                  type="button"
+                  onClick={() => setActiveSessionId(session.id)}
+                  className={cn("tutor-session-button", session.id === selectedSession?.id && "active")}
+                >
+                  <Bot size={16} />
+                  <span className="tutor-session-copy">
+                    <strong>{session.title}</strong>
+                    <small>{session.id === selectedSession?.id ? visibleMessages.length : ""}</small>
+                  </span>
+                </button>
+              ))}
             </div>
           )}
         </aside>
@@ -126,7 +194,7 @@ export default function AITutorPage() {
           </header>
 
           <div className="tutor-messages">
-            {sessionMessages.length === 0 ? (
+            {visibleMessages.length === 0 ? (
               <div className="tutor-empty">
                 <span className="tutor-empty-icon"><Sparkles size={26} /></span>
                 <h3>Ask me anything</h3>
@@ -134,7 +202,7 @@ export default function AITutorPage() {
               </div>
             ) : (
               <>
-                {sessionMessages.map((entry) => (
+                {visibleMessages.map((entry) => (
                   <article
                     key={entry.id}
                     className={cn("tutor-message", entry.role === "user" && "user")}
@@ -163,14 +231,14 @@ export default function AITutorPage() {
               onChange={(event) => setMessage(event.target.value)}
               placeholder="Ask your AI tutor…"
               className="tutor-input"
-              disabled={!selectedSession}
+              disabled={!selectedSession || busy}
             />
             <button
               type="submit"
               className="button button-primary"
-              disabled={!message.trim() || !selectedSession}
+              disabled={!message.trim() || !selectedSession || busy}
             >
-              <Send size={17} />
+              {busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
               Send
             </button>
           </form>

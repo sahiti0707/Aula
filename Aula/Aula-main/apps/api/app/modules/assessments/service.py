@@ -80,6 +80,10 @@ class AssessmentService:
             items.append(self._summary(context, assessment))
         return AssessmentsResponse(items=items)
 
+    def get_assessment(self, context: RequestContext, assessment_id: str) -> AssessmentSummary:
+        assessment = self._learner_assessment(context, assessment_id)
+        return self._summary(context, assessment)
+
     def status(self, context: RequestContext, assessment_id: str) -> AssessmentStatusResponse:
         assessment = self._learner_assessment(context, assessment_id)
         self._require_learner(context)

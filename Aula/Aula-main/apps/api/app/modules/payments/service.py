@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from app.adapters.payments.mock_gateway import MockPaymentGateway
 from app.kernel.clock import Clock
+from app.kernel.context import RequestContext
 from app.kernel.errors import APIError
 from app.kernel.ids import new_id
 from app.modules.access import AccessService, AccessDecision
@@ -122,78 +123,50 @@ class PaymentService:
             raise APIError(404, "not_found", "Order not found.")
         if order.status != "pending":
             raise APIError(409, "conflict", "The order has already been finalized.")
-        event = {
-            "eventId": new_id(),
-            "type": "payment.captured",
-            "paymentId": f"pay_{new_id()}",
-            "orderId": order.id,
-            "status": "captured",
-        }
-        raw = json.dumps(event, separators=(",", ":")).encode()
+        event = WebhookEvent(
+            event_id=new_id(),
+            type="payment.captured",
+            payment_id=f"pay_{new_id()}",
+            order_id=order.id,
+            status="captured",
+        )
+        raw = json.dumps(event.public(), separators=(",", ":")).encode()
         signature = self.gateway.sign(raw)
         result = self.webhook({"X-Webhook-Signature": signature}, raw)
         return self.commerce.status(user_id, order.id).public(), result.event_id
 
-    def refund(self, order_id: str, user_id: str) -> dict:
-        """Process a refund for an order."""
-        from datetime import datetime
-        from dataclasses import replace
-        from app.modules.commerce.models import OrderRecord
-        from app.modules.payments.models import RefundRecord, PaymentRecord
-        
-        # Get the order and payment
+    def refund(self, order_id: str, context: RequestContext) -> dict:
+        """Refund a paid order and revoke the associated purchase access."""
         order = self.repository.get_order(order_id)
-        if not order:
+        # Tenant isolation: an order outside the caller's workspace is invisible.
+        if order is None or order.workspace_id != context.workspace_id:
             raise APIError(404, "not_found", f"Order {order_id} not found.")
-        
-        # Verify user has access to this workspace
-        if order.workspace_id != user_id:
+        if not context.is_staff and order.user_id != context.user_id:
             raise APIError(403, "permission_denied", "You cannot refund this order.")
-        
-        # Get the payment record
+        if order.status == "refunded":
+            raise APIError(409, "conflict", "The order has already been refunded.")
+        if order.status != "paid":
+            raise APIError(409, "conflict", "Only paid orders can be refunded.")
+
         payment = self.repository.get_payment(order.payment_id) if order.payment_id else None
-        
-        # Process the refund
-        # Update payment status
-        if payment:
-            self.repository.save_payment(replace(payment, status="refunded"))
-        
-        # Update order status
-        self.repository.save_order(replace(order, status="refunded"))
         now = self.clock.now()
-        
-        # Create refund record
-        refund_record = RefundRecord(
-            id=new_id(),
-            payment_id=order.payment_id,
-            order_id=order.id,
-            amount_minor=order.total_minor,
-            currency=order.currency,
-            created_at=now,
-        )
-        self.repository.create_refund(refund_record)
-        
-        return {
-            "id": refund_record.id,
-            "payment_id": order.payment_id,
-            "order_id": order.id,
-            "amount": order.total_minor,
-            "currency": order.currency,
-            "status": "refunded",
-            "created_at": now.isoformat(),
-        }
-        
-        # Create refund record
-        refund_record = RefundRecord(
-            id=new_id(),
-            payment_id=order.payment_id,
-            order_id=order.id,
-            amount_minor=order.total_minor,
-            currency=order.currency,
-            created_at=now,
-        )
-        self.repository.create_refund(refund_record)
-        
+        with self.repository.transaction():
+            if payment is not None:
+                self.repository.save_payment(replace(payment, status="refunded"))
+            self.repository.save_order(replace(order, status="refunded"))
+            refund_record = RefundRecord(
+                id=new_id(),
+                payment_id=order.payment_id,
+                order_id=order.id,
+                amount_minor=order.total_minor,
+                currency=order.currency,
+                created_at=now,
+            )
+            self.repository.create_refund(refund_record)
+            self._revoke_purchase_grant(
+                order.workspace_id, order.course_id, order.user_id, now
+            )
+
         return {
             "id": refund_record.id,
             "payment_id": order.payment_id,

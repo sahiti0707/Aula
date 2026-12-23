@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from app.modules.catalog.models import ProductRecord
-from app.modules.courses.models import CourseRecord, ModuleRecord
+from app.modules.courses.models import CourseRecord, LessonRecord, ModuleRecord
 
 
 class CatalogRepository(Protocol):
@@ -12,6 +12,8 @@ class CatalogRepository(Protocol):
     def get_public_course(self, course_id: str) -> CourseRecord | None: ...
 
     def list_public_modules(self, course_id: str) -> list[ModuleRecord]: ...
+
+    def list_public_lessons(self, course_id: str) -> list[LessonRecord]: ...
 
     def list_products(self) -> list[ProductRecord]: ...
 
