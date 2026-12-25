@@ -44,7 +44,7 @@ def _scope(conn, workspace_id: str, user_id: str) -> None:
 def test_migrations_applied_and_rls_enabled(engine):
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-        assert version == "0003_production_features"
+        assert version == "0004_commerce_postgres"
         role = conn.execute(text("SELECT current_user")).scalar()
         bypass = conn.execute(
             text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = :r"),

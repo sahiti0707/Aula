@@ -46,6 +46,7 @@ class Settings:
 
     # Groq LLM API
     groq_api_key: str | None = None
+    groq_model: str = "qwen/qwen3.8-27b"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -78,4 +79,5 @@ class Settings:
             oauth_google_client_id=os.getenv("LMS_GOOGLE_CLIENT_ID"),
             oauth_google_client_secret=os.getenv("LMS_GOOGLE_CLIENT_SECRET"),
             groq_api_key=os.getenv("GROQ_API_KEY"),
+            groq_model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
         )

@@ -60,7 +60,7 @@ class GroqLLMProvider(LLMProvider):
         )
         try:
             completion = self._groq_client.chat.completions.create(
-                model="qwen/qwen3.8-27b",
+                model=self.settings.groq_model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": prompt},

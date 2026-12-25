@@ -93,8 +93,10 @@ def build_container(
     postgres_runtime: PostgresRuntime | None = None,
 ) -> Container:
     clock = clock or SystemClock()
-    if postgres_runtime is not None and context is not None:
-        repository = postgres_runtime.repository_for(context)
+    if postgres_runtime is not None:
+        repository = postgres_runtime.repository_for(
+            context or postgres_runtime.bootstrap_context()
+        )
     else:
         repository = InMemoryDemoRepository(clock)
 
