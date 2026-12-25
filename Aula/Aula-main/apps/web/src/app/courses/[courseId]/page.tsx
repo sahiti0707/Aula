@@ -4,6 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { listAnnouncements, createAnnouncement, type Announcement } from "@/lib/api/announcements";
+import { listDiscussions, createDiscussion, getDiscussion, createDiscussionPost, type DiscussionThread, type DiscussionPost } from "@/lib/api/discussions";
 import {
   ArrowLeft,
   ArrowRight,
@@ -84,7 +86,7 @@ export default function CourseDetailPage() {
   const params = useParams();
   const router = useRouter();
   const courseId = params.courseId as string;
-  const { role, notify } = useDemo();
+  const { role, workspaceId, notify } = useDemo();
   const [course, setCourse] = useState<CourseDetailView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export default function CourseDetailPage() {
 
   useEffect(() => {
     let active = true;
-    getCourseDetail(courseId)
+    getCourseDetail(workspaceId, courseId)
       .then((data) => {
         if (active) setCourse(data);
       })
@@ -112,7 +114,7 @@ export default function CourseDetailPage() {
     setError(null);
     setIsCloning(true);
     try {
-      const data = await cloneCourse(courseId);
+      const data = await cloneCourse(workspaceId, courseId);
       router.push(`/courses/${data.id}/clone`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to clone course.");
@@ -179,12 +181,204 @@ export default function CourseDetailPage() {
       )}
 
       {tab === "Discussion" && (
-        <section className="discussion-section"><div className="discussion-composer"><Avatar name="Dev Malhotra" /><button type="button" onClick={() => notify("Discussion composer", "Course discussions are moderated and visible only to enrolled learners.", "info")}>Ask a question or share an idea with your class…</button></div>{[{ name: "Sara Thomas", text: "How many observations should we cluster before writing our first design principle?", time: "2h ago" }, { name: "Neil Fernandes", text: "The journey map example really helped. Is there a version we can duplicate for the assignment?", time: "Yesterday" }].map((post) => <article className="discussion-post" key={post.name}><Avatar name={post.name} /><div><strong>{post.name}<small>{post.time}</small></strong><p>{post.text}</p><button type="button" onClick={() => notify("Reply opened", "Discussion replies are enabled in this demo workspace.", "info")}><MessageSquare size={14} />Reply</button></div></article>)}</section>
+        <CourseDiscussion courseId={course.id} workspaceId={workspaceId} notify={notify} />
+      )}
+
+      {tab === "Announcements" && (
+        <CourseAnnouncements courseId={course.id} canPost={role !== "student"} workspaceId={workspaceId} notify={notify} />
       )}
 
       {tab === "Settings" && (
         <section className="course-settings-form"><div><h2>Course settings</h2><p>Manage how this course appears and who can access it.</p></div><label className="field"><span>Course title</span><input defaultValue={course.title} /></label><label className="field"><span>Summary</span><textarea rows={4} defaultValue={course.summary} /></label><label className="field"><span>Visibility</span><select defaultValue={course.visibility}><option value="assigned">Assigned learners only</option><option value="join_code">Private join code</option><option value="workspace_open">Everyone in this workspace</option><option value="public">Public catalog</option></select></label><div className="settings-action-row"><span><Lock size={16} />Only enrolled learners with an active access grant can open lessons.</span><button className="button button-primary" type="button" onClick={() => notify("Course settings saved")}>Save changes</button><button className="button button-secondary" type="button" onClick={handleClone} disabled={isCloning}>{isCloning ? <Loader2 size={16} className="animate-spin" /> : <Copy size={16} />}{isCloning ? "Cloning…" : "Clone course"}</button></div></section>
       )}
     </div>
+  );
+}
+
+function CourseAnnouncements({ courseId, canPost, notify, workspaceId }: { courseId: string; canPost: boolean; workspaceId: string; notify: (t: string, d?: string, tone?: "success" | "error" | "info") => void }) {
+  const [items, setItems] = useState<Announcement[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [posting, setPosting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await listAnnouncements(workspaceId, { course_id: courseId });
+        if (active) setItems(res.items);
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : "Failed to load announcements.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [workspaceId, courseId]);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listAnnouncements(workspaceId, { course_id: courseId });
+      setItems(res.items);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load announcements.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !body.trim()) return;
+    setPosting(true);
+    try {
+      await createAnnouncement(workspaceId, { title: title.trim(), body: body.trim(), course_id: courseId, status: "published" });
+      setTitle(""); setBody("");
+      notify("Announcement posted");
+      await load();
+    } catch (err) {
+      notify("Could not post announcement", err instanceof Error ? err.message : "Failed", "error");
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  return (
+    <section className="content-section">
+      <div className="section-heading"><div><h2>Announcements</h2><p>Course updates from instructors.</p></div></div>
+      {canPost && (
+        <form onSubmit={submit} className="form-stack" style={{ marginBottom: 16 }}>
+          <label className="field"><span>Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Announcement title" /></label>
+          <label className="field"><span>Message</span><textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder="Share an update with the class" /></label>
+          <div><button className="button button-primary" type="submit" disabled={posting || !title.trim() || !body.trim()}>{posting ? "Posting…" : "Post announcement"}</button></div>
+        </form>
+      )}
+      {error ? <p style={{ color: "#b42318" }}>{error}</p> : null}
+      {loading ? <p className="text-sm text-muted">Loading announcements…</p> : null}
+      {!loading && items.length === 0 ? <p className="text-sm text-muted">No announcements yet.</p> : null}
+      <div className="discussion-section">
+        {items.map((a) => (
+          <article className="discussion-post" key={a.id}>
+            <Avatar name="Instructor" />
+            <div>
+              <strong>{a.title}<small>{new Date(a.created_at).toLocaleString()}</small></strong>
+              <p>{a.body}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CourseDiscussion({ courseId, notify, workspaceId }: { courseId: string; workspaceId: string; notify: (t: string, d?: string, tone?: "success" | "error" | "info") => void }) {
+  const [threads, setThreads] = useState<DiscussionThread[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [posting, setPosting] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [posts, setPosts] = useState<DiscussionPost[]>([]);
+  const [reply, setReply] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true); setError(null);
+      try {
+        const res = await listDiscussions(workspaceId, { course_id: courseId });
+        if (!active) return;
+        setThreads(res.items);
+        setSelected(null);
+        setPosts([]);
+      } catch (e) { if (active) setError(e instanceof Error ? e.message : "Failed to load discussions."); }
+      finally { if (active) setLoading(false); }
+    })();
+    return () => { active = false; };
+  }, [workspaceId, courseId]);
+
+  const load = async () => {
+    setLoading(true); setError(null);
+    try {
+      const res = await listDiscussions(workspaceId, { course_id: courseId });
+      setThreads(res.items);
+    } catch (e) { setError(e instanceof Error ? e.message : "Failed to load discussions."); }
+    finally { setLoading(false); }
+  };
+
+  const openThread = async (id: string) => {
+    setSelected(id);
+    try {
+      const res = await getDiscussion(workspaceId, id);
+      setPosts(res.posts);
+    } catch (e) { notify("Could not load thread", e instanceof Error ? e.message : "Failed", "error"); }
+  };
+
+  const submitThread = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !body.trim()) return;
+    setPosting(true);
+    try {
+      await createDiscussion(workspaceId, { course_id: courseId, title: title.trim(), body: body.trim() });
+      setTitle(""); setBody("");
+      notify("Discussion started");
+      await load();
+    } catch (err) { notify("Could not create discussion", err instanceof Error ? err.message : "Failed", "error"); }
+    finally { setPosting(false); }
+  };
+
+  const submitReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !reply.trim()) return;
+    try {
+      await createDiscussionPost(workspaceId, selected, { body: reply.trim() });
+      setReply("");
+      const res = await getDiscussion(workspaceId, selected);
+      setPosts(res.posts);
+    } catch (err) { notify("Could not post reply", err instanceof Error ? err.message : "Failed", "error"); }
+  };
+
+  return (
+    <section className="discussion-section">
+      <div className="section-heading"><div><h2>Discussion</h2><p>Ask questions and share ideas with your class.</p></div></div>
+      <form onSubmit={submitThread} className="form-stack" style={{ marginBottom: 16 }}>
+        <label className="field"><span>New thread</span><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Thread title" /></label>
+        <label className="field"><span>Message</span><textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder="Start a discussion…" /></label>
+        <div><button className="button button-primary" type="submit" disabled={posting || !title.trim() || !body.trim()}>{posting ? "Posting…" : "Post thread"}</button></div>
+      </form>
+      {error ? <p style={{ color: "#b42318" }}>{error}</p> : null}
+      {loading ? <p className="text-sm text-muted">Loading discussions…</p> : null}
+      {!loading && threads.length === 0 ? <p className="text-sm text-muted">No discussions yet. Start the first thread.</p> : null}
+      {threads.map((t) => (
+        <article className="discussion-post" key={t.id}>
+          <Avatar name="Learner" />
+          <div>
+            <strong><button type="button" className="text-link" onClick={() => openThread(t.id)}>{t.title}</button><small>{new Date(t.created_at).toLocaleString()}</small></strong>
+            <p>{t.body}</p>
+            {selected === t.id && (
+              <div style={{ marginTop: 8 }}>
+                {posts.map((p) => (
+                  <div key={p.id} style={{ padding: "8px 0", borderTop: "1px solid var(--line,#eee)" }}>
+                    <p style={{ margin: 0 }}>{p.body}</p>
+                    <small className="text-muted">{new Date(p.created_at).toLocaleString()}</small>
+                  </div>
+                ))}
+                <form onSubmit={submitReply} className="form-stack" style={{ marginTop: 8 }}>
+                  <label className="field"><span>Reply</span><textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={2} placeholder="Write a reply…" /></label>
+                  <div><button className="button button-secondary" type="submit" disabled={!reply.trim()}>Reply</button></div>
+                </form>
+              </div>
+            )}
+          </div>
+        </article>
+      ))}
+    </section>
   );
 }

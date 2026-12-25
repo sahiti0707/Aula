@@ -1,0 +1,110 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: lms
+      APP_DB_USER: lms_app
+      APP_DB_PASSWORD: lms_app
+      APP_DB_NAME: lms
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/init-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lms"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin &&
+      mc mb -p local/aula-materials || true &&
+      mc anonymous set none local/aula-materials || true
+      "
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      LMS_ENV: dev
+      LMS_DEMO_MODE: "true"
+      LMS_DATABASE_URL: postgresql+psycopg://lms_app:lms_app@postgres:5432/lms
+      DATABASE_URL: postgresql+psycopg://lms_app:lms_app@postgres:5432/lms
+      LMS_PUBLIC_APP_URL: http://localhost:3000
+      LMS_SMTP_HOST: mailpit
+      LMS_SMTP_PORT: "1025"
+      LMS_SMTP_FROM_EMAIL: no-reply@aula.local
+      LMS_STORAGE_BACKEND: s3
+      LMS_STORAGE_S3_BUCKET: aula-materials
+      LMS_STORAGE_S3_REGION: us-east-1
+      LMS_STORAGE_S3_ENDPOINT_URL: http://minio:9000
+      LMS_STORAGE_S3_ACCESS_KEY_ID: minioadmin
+      LMS_STORAGE_S3_SECRET_ACCESS_KEY: minioadmin
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: ""
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # For server-side/proxy use if needed; browser uses same-origin /api.
+      API_PROXY_TARGET: http://api:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  minio_data:

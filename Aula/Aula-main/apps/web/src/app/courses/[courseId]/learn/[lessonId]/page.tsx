@@ -55,7 +55,7 @@ export default function LessonPlayerPage() {
   const router = useRouter();
   const courseId = params.courseId as string;
   const lessonId = params.lessonId as string;
-  const { notify } = useDemo();
+  const { workspaceId, notify } = useDemo();
   const [course, setCourse] = useState<CourseDetailView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +67,7 @@ export default function LessonPlayerPage() {
 
   useEffect(() => {
     let active = true;
-    getCourseDetail(courseId)
+    getCourseDetail(workspaceId, courseId)
       .then((data) => {
         if (active) setCourse(data);
       })
@@ -117,7 +117,7 @@ export default function LessonPlayerPage() {
   async function completeAndContinue() {
     if (!lesson) return;
     try {
-      await markLessonProgress(lesson.id, "completed");
+      await markLessonProgress(workspaceId, lesson.id, "completed");
       setCourse((current) =>
         current
           ? {

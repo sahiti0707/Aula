@@ -11,9 +11,10 @@ import {
   listApprovedQuestions,
   listBackendCourses,
   listExamRequests,
+  type AIExamRequest,
   type ExamConfig,
+  type GeneratedQuestion,
 } from "@/lib/api/ai";
-import type { AIExamRequest, GeneratedQuestion } from "@/lib/types";
 
 const patternLabels: Record<string, string> = {
   mcq: "Multiple Choice",
@@ -37,7 +38,7 @@ function questionStem(question: GeneratedQuestion): string {
 }
 
 export default function AIExamGeneratorPage() {
-  const { role, notify } = useDemo();
+  const { role, workspaceId, notify } = useDemo();
   const [courses, setCourses] = useState<BackendCourse[]>([]);
   const [config, setConfig] = useState<ExamConfig>({
     courseId: "",
@@ -60,7 +61,7 @@ export default function AIExamGeneratorPage() {
   useEffect(() => {
     if (!canGenerate) return;
     let active = true;
-    listBackendCourses()
+    listBackendCourses(workspaceId)
       .then((items) => {
         if (!active) return;
         setCourses(items);
@@ -77,7 +78,7 @@ export default function AIExamGeneratorPage() {
   useEffect(() => {
     if (!canGenerate || !config.courseId) return;
     let active = true;
-    Promise.all([listExamRequests(config.courseId), listApprovedQuestions(config.courseId)])
+    Promise.all([listExamRequests(workspaceId, config.courseId), listApprovedQuestions(workspaceId, config.courseId)])
       .then(([requests, approved]) => {
         if (!active) return;
         setDrafts(requests);
@@ -96,11 +97,11 @@ export default function AIExamGeneratorPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await generateExam(config);
+      const result = await generateExam(workspaceId, config);
       setRequest(result.request);
       setQuestions(result.questions);
       setStep("review");
-      setDrafts(await listExamRequests(config.courseId));
+      setDrafts(await listExamRequests(workspaceId, config.courseId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Generation failed.");
     } finally {
@@ -112,10 +113,10 @@ export default function AIExamGeneratorPage() {
     setBusy(true);
     setError(null);
     try {
-      const updated = await approveExam(target.id, approve);
+      const updated = await approveExam(workspaceId, target.id, approve);
       setDrafts((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       if (request?.id === updated.id) setRequest(updated);
-      setBank(await listApprovedQuestions(config.courseId));
+      setBank(await listApprovedQuestions(workspaceId, config.courseId));
       notify(approve ? "Exam approved" : "Exam rejected", approve ? "Questions were added to the question bank." : "The draft was rejected.");
       if (step === "review") setStep("config");
     } catch (err) {

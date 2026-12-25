@@ -162,9 +162,11 @@ function activeContext(): { role: Role; workspaceId: string } {
     const raw = window.localStorage.getItem(ACTIVE_CONTEXT_KEY);
     if (raw) {
       const data = JSON.parse(raw) as { role?: Role; workspaceId?: string };
+      const validWorkspace = workspaces.some((w) => w.id === data.workspaceId);
       if (
         (data.role === "student" || data.role === "faculty" || data.role === "admin") &&
-        typeof data.workspaceId === "string"
+        typeof data.workspaceId === "string" &&
+        validWorkspace
       ) {
         return { role: data.role, workspaceId: data.workspaceId };
       }

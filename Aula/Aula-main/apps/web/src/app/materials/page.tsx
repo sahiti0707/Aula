@@ -33,6 +33,9 @@ import {
   type MaterialUpdateRequest,
 } from "@/lib/api/materials";
 
+import { presignDownload, presignUpload, uploadFileToSignedUrl } from "@/lib/api/storage";
+
+
 const TYPE_ICONS: Record<string, typeof FileText> = {
   file: FileText,
   link: Link2,
@@ -73,6 +76,7 @@ function MaterialTypeIcon({ materialType }: { materialType: string }) {
 export default function MaterialsPage() {
   const {
     role,
+    workspaceId,
     courses,
     modules,
     notify,
@@ -87,12 +91,30 @@ export default function MaterialsPage() {
 
   const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
 
+  useEffect(() => {
+    if (!courseId) return;
+    let active = true;
+    (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await listMaterials(workspaceId, courseId);
+        if (active) setMaterials(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load materials.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [courseId]);
+
   const loadMaterials = async () => {
     if (!courseId) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await listMaterials(courseId);
+      const data = await listMaterials(workspaceId, courseId);
       setMaterials(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load materials.");
@@ -101,221 +123,160 @@ export default function MaterialsPage() {
     }
   };
 
-  useEffect(() => {
-    loadMaterials();
-  }, [courseId]);
-
   const visibleMaterials = materials.filter((item) => {
     const matchesQuery = `${item.title} ${item.description ?? ""}`.toLowerCase().includes(query.toLowerCase());
-    const matchesTab = activeTab === "all" || item.materialType === activeTab;
+    const matchesTab = activeTab === "all" || item.material_type === activeTab;
     return matchesQuery && matchesTab;
   });
 
   const canPost = role === "faculty" || role === "admin";
+
+  const handleCreate = async (input: MaterialCreateRequest) => {
+    try {
+      await createMaterial(workspaceId, input);
+      notify("Material posted", "Your material is now visible to the class.");
+      await loadMaterials();
+    } catch (err) {
+      notify("Could not post material", err instanceof Error ? err.message : "Upload failed.", "error");
+    }
+  };
+
+  const handleUpdate = async (id: string, input: MaterialUpdateRequest) => {
+    try {
+      await updateMaterial(workspaceId, id, input);
+      notify("Material updated");
+      await loadMaterials();
+    } catch (err) {
+      notify("Could not update material", err instanceof Error ? err.message : "Update failed.", "error");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteMaterial(workspaceId, id);
+      notify("Material deleted");
+      await loadMaterials();
+    } catch (err) {
+      notify("Could not delete material", err instanceof Error ? err.message : "Delete failed.", "error");
+    }
+  };
 
   // Group materials by module
   const materialsByModule = new Map<string, MaterialPublic[]>();
   const noModuleMaterials: MaterialPublic[] = [];
 
   visibleMaterials.forEach((m) => {
-    if (m.moduleId) {
-      if (!materialsByModule.has(m.moduleId)) materialsByModule.set(m.moduleId, []);
-      materialsByModule.get(m.moduleId)!.push(m);
+    if (m.module_id) {
+      const list = materialsByModule.get(m.module_id) || [];
+      list.push(m);
+      materialsByModule.set(m.module_id, list);
     } else {
       noModuleMaterials.push(m);
     }
   });
 
-  const getModuleTitle = (moduleId: string | undefined) => {
-    if (!moduleId) return "No topic";
-    const mod = modules?.find((m) => m.id === moduleId);
-    return mod ? mod.title : "No topic";
-  };
-
-  const filterTypes = ["all", "file", "link", "youtube", "text"] as const;
-
-  const handleCreate = async (input: {
-    courseId: string;
-    moduleId: string | null;
-    lessonId: string | null;
-    title: string;
-    description: string | null;
-    materialType: "file" | "link" | "youtube" | "text";
-    contentType: string | null;
-    sizeBytes: number;
-    storageKey: string | null;
-    externalUrl: string | null;
-  }) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const created = await createMaterial(courseId, {
-        courseId: input.courseId,
-        moduleId: input.moduleId,
-        lessonId: input.lessonId,
-        title: input.title,
-        description: input.description,
-        materialType: input.materialType,
-        contentType: input.contentType,
-        sizeBytes: input.sizeBytes,
-        storageKey: input.storageKey,
-        externalUrl: input.externalUrl,
-      });
-      setMaterials((prev) => [created, ...prev]);
-      setShowCreate(false);
-      setEditingMaterial(null);
-      notify("Material posted", "Your material is now available to learners.", "success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to post material.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdate = async (materialId: string, changes: MaterialUpdateRequest) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const updated = await updateMaterial(materialId, changes);
-      setMaterials((prev) => prev.map((m) => (m.id === materialId ? updated : m)));
-      setEditingMaterial(null);
-      notify("Material updated", "Your changes have been saved.", "success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update material.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDelete = async (materialId: string) => {
-    if (!confirm("Are you sure you want to delete this material?")) return;
-    setLoading(true);
-    setError(null);
-    try {
-      await deleteMaterial(materialId);
-      setMaterials((prev) => prev.filter((m) => m.id !== materialId));
-      notify("Material deleted", "The material has been removed.", "success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete material.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const groupedSections: { moduleId: string | undefined; title: string; items: MaterialPublic[] }[] = [];
+  materialsByModule.forEach((items, moduleId) => {
+    const mod = modules.find((mo) => mo.id === moduleId);
+    groupedSections.push({ moduleId, title: mod?.title || "Untitled topic", items });
+  });
+  if (noModuleMaterials.length > 0) {
+    groupedSections.push({ moduleId: undefined, title: "General", items: noModuleMaterials });
+  }
 
   return (
-    <div className="space-y-6">
+    <div className="page-stack">
       <PageHeader
-        eyebrow="Classwork"
+        eyebrow="Teaching workspace"
         title="Materials"
-        description={
-          role === "student"
-            ? "Course materials and resources shared by your instructor."
-            : "Post materials, links, videos, and text for your learners."
-        }
+        description="Share class materials, links, and videos organized by topic. Learners see what you post, in one place."
         actions={
           canPost ? (
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                className="button button-outline"
-                onClick={() => setActiveTab("all")}
-              >
-                <FilterIcon size={16} />
-                Filter
-              </button>
-              <button
-                type="button"
-                className="button button-primary"
-                onClick={() => setShowCreate(true)}
-              >
-                <Plus size={17} />
-                Create
-              </button>
-            </div>
+            <button className="button button-primary" type="button" onClick={() => { setEditingMaterial(null); setShowCreate(true); }}>
+              <Plus size={17} />
+              Create
+            </button>
           ) : null
         }
       />
 
-      {error && (
-        <div className="p-3 rounded-md bg-red-50 border border-red-100 text-red-700 text-sm mb-4">
-          {error}
+      <div className="toolbar">
+        <label className="search-field" aria-label="Search materials">
+          <Search size={17} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search materials" />
+        </label>
+        <div className="toolbar-actions flex-wrap">
+          <select className="button button-secondary" value={courseId} onChange={(e) => setCourseId(e.target.value)} aria-label="Filter by course">
+            {courses.map((course) => (
+              <option key={course.id} value={course.id}>
+                {course.code} · {course.title}
+              </option>
+            ))}
+          </select>
+          <button className="button button-secondary" type="button" onClick={() => notify("Filters", "More filters will be available here.")}>
+            <FilterIcon />
+            Filter
+          </button>
         </div>
-      )}
+      </div>
 
-      {/* Filter chips */}
-      <div className="flex flex-wrap gap-2">
-        {filterTypes.map((type) => (
+      {/* Tabs */}
+      <div className="flex items-center gap-1 border-b border-line mb-4">
+        {(["all", "file", "link", "youtube", "text"] as const).map((tab) => (
           <button
-            key={type}
+            key={tab}
             type="button"
-            onClick={() => setActiveTab(type)}
+            onClick={() => setActiveTab(tab)}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors",
-              activeTab === type
-                ? "bg-brand text-white border-brand"
-                : "border-line text-muted-dark hover:bg-surface-subtle",
+              "px-3 py-2 text-sm font-medium border-b-2 transition-colors -mb-px",
+              activeTab === tab
+                ? "border-brand text-brand"
+                : "border-transparent text-muted-dark hover:text-ink hover:border-line",
             )}
           >
-            {type === "all" ? "All" : TYPE_LABELS[type]}
+            {tab === "all" ? "All" : TYPE_LABELS[tab]}
           </button>
         ))}
       </div>
 
-      <div className="results-meta">
-        <span>
-          {visibleMaterials.length} {visibleMaterials.length === 1 ? "material" : "materials"}
-        </span>
-      </div>
+      {error ? <p className="text-sm" style={{ color: "#b42318" }}>{error}</p> : null}
+      {loading ? <p className="text-sm text-muted">Loading materials…</p> : null}
 
-      {/* Materials organized by topic/module */}
-      <div className="space-y-4">
-        {noModuleMaterials.length > 0 && (
-          <TopicSection title="No topic" moduleId={undefined} materials={noModuleMaterials} canPost={canPost} onEdit={setEditingMaterial} onDelete={handleDelete} />
-        )}
+      {groupedSections.length > 0 ? (
+        <div className="space-y-6">
+          {groupedSections.map((section) => (
+            <TopicSection
+              key={section.moduleId ?? "general"}
+              workspaceId={workspaceId}
+              title={section.title}
+              moduleId={section.moduleId}
+              materials={section.items}
+              canPost={canPost}
+              onEdit={(material) => {
+                setEditingMaterial(material);
+                setShowCreate(true);
+              }}
+              onDelete={handleDelete}
+            />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          icon={CloudUpload}
+          title="No materials shared yet"
+          description="Post notes, files, and links here so learners always know where to look."
+          action={canPost ? <button className="button button-primary" type="button" onClick={() => setShowCreate(true)}><Plus size={16} />Create material</button> : undefined}
+        />
+      )}
 
-        {Array.from(materialsByModule.entries()).map(([moduleId, moduleMaterials]) => (
-          <TopicSection
-            key={moduleId}
-            title={getModuleTitle(moduleId)}
-            moduleId={moduleId}
-            materials={moduleMaterials}
-            canPost={canPost}
-            onEdit={setEditingMaterial}
-            onDelete={handleDelete}
-          />
-        ))}
-
-        {visibleMaterials.length === 0 && (
-          <EmptyState
-            icon={Search}
-            title={query ? "No materials found" : "No materials yet"}
-            description={
-              query
-                ? `Nothing matches “${query}”. Try another keyword.`
-                : canPost
-                  ? "Post your first material to share it with learners."
-                  : "Your instructor hasn’t posted any materials yet."
-            }
-            action={
-              canPost && !query ? (
-                <button type="button" className="button button-primary" onClick={() => setShowCreate(true)}>
-                  <Plus size={17} />
-                  Create material
-                </button>
-              ) : null
-            }
-          />
-        )}
-      </div>
-
-      {/* Create/Edit Material Dialog */}
-      {showCreate || editingMaterial !== null ? (
+      {showCreate ? (
         <MaterialCreateDialog
-          open={showCreate || editingMaterial !== null}
-          onClose={() => { setShowCreate(false); setEditingMaterial(null); } }
+          open={showCreate}
+          onClose={() => { setShowCreate(false); setEditingMaterial(null); }}
+          workspaceId={workspaceId}
           courses={courses}
           modules={modules}
-          initialMaterial={editingMaterial ?? null}
+          initialMaterial={editingMaterial}
           onSave={(input) => {
             if (editingMaterial) {
               handleUpdate(editingMaterial.id, {
@@ -358,6 +319,7 @@ export default function MaterialsPage() {
 function TopicSection({
   title,
   moduleId,
+  workspaceId,
   materials,
   canPost,
   onEdit,
@@ -365,6 +327,7 @@ function TopicSection({
 }: {
   title: string;
   moduleId: string | undefined;
+  workspaceId: string;
   materials: MaterialPublic[];
   canPost: boolean;
   onEdit: (material: MaterialPublic | null) => void;
@@ -380,6 +343,7 @@ function TopicSection({
         {materials.map((material) => (
           <MaterialCard
             key={material.id}
+            workspaceId={workspaceId}
             material={material}
             canPost={canPost}
             onEdit={() => onEdit(material)}
@@ -395,33 +359,35 @@ function TopicSection({
 
 function MaterialCard({
   material,
+  workspaceId,
   canPost,
   onEdit,
   onDelete,
 }: {
   material: MaterialPublic;
+  workspaceId: string;
   canPost: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const isLinkOrYoutube = material.materialType === "link" || material.materialType === "youtube";
-  const iconColor = TYPE_COLORS[material.materialType] || "border-line";
+  const isLinkOrYoutube = material.material_type === "link" || material.material_type === "youtube";
+  const iconColor = TYPE_COLORS[material.material_type] || "border-line";
 
   return (
     <article className="material-card border rounded-xl p-4 hover:border-brand transition-colors group">
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="flex items-center gap-3">
-          <MaterialTypeIcon materialType={material.materialType} />
+          <MaterialTypeIcon materialType={material.material_type} />
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold leading-tight truncate">{material.title}</h3>
             {material.description && (
               <p className="text-sm text-muted-dark mt-1 line-clamp-2">{material.description}</p>
             )}
             <div className="flex items-center gap-2 mt-2 text-xs text-muted">
-              <span>{TYPE_LABELS[material.materialType]}</span>
-              {material.contentType && <span>•</span>}
-              {material.contentType && <span>{material.contentType}</span>}
-              {material.sizeBytes > 0 && <span>• {(material.sizeBytes / 1024).toFixed(0)} KB</span>}
+              <span>{TYPE_LABELS[material.material_type]}</span>
+              {material.content_type && <span>•</span>}
+              {material.content_type && <span>{material.content_type}</span>}
+              {material.size_bytes > 0 && <span>• {(material.size_bytes / 1024).toFixed(0)} KB</span>}
             </div>
           </div>
         </div>
@@ -443,23 +409,33 @@ function MaterialCard({
       </div>
 
       {/* Link/YouTube action */}
-      {isLinkOrYoutube && material.externalUrl && (
-        <a href={material.externalUrl} target="_blank" rel="noopener noreferrer" className="button button-ghost w-fit py-1.5 px-3 text-xs font-medium mt-2 hover:bg-surface-subtle">
+      {isLinkOrYoutube && material.external_url && (
+        <a href={material.external_url} target="_blank" rel="noopener noreferrer" className="button button-ghost w-fit py-1.5 px-3 text-xs font-medium mt-2 hover:bg-surface-subtle">
           <Link2 size={14} className="mr-1.5" />
           Open link
         </a>
       )}
 
       {/* File download */}
-      {material.materialType === "file" && (
-        <button className="button button-ghost w-fit py-1.5 px-3 text-xs font-medium mt-2 hover:bg-surface-subtle">
+      {material.material_type === "file" && material.storage_key && (
+        <button
+          className="button button-ghost w-fit py-1.5 px-3 text-xs font-medium mt-2 hover:bg-surface-subtle"
+          onClick={async () => {
+            try {
+              const presign = await presignDownload(workspaceId, material.storage_key!);
+              window.open(presign.url, "_blank", "noopener,noreferrer");
+            } catch (err) {
+              alert(err instanceof Error ? err.message : "Download failed");
+            }
+          }}
+        >
           <Download size={14} className="mr-1.5" />
           Download
         </button>
       )}
 
       <div className="mt-3 pt-3 border-t border-line flex items-center justify-between text-xs text-muted">
-        <span>Posted {formatDate(material.createdAt)}</span>
+        <span>Posted {formatDate(material.created_at)}</span>
         <span>by instructor</span>
       </div>
     </article>
@@ -471,6 +447,7 @@ function MaterialCard({
 function MaterialCreateDialog({
   open,
   onClose,
+  workspaceId,
   courses,
   modules,
   initialMaterial,
@@ -478,6 +455,7 @@ function MaterialCreateDialog({
 }: {
   open: boolean;
   onClose: () => void;
+  workspaceId: string;
   courses: { id: string; title: string; code: string }[];
   modules: { id: string; title: string; course_id: string }[];
   initialMaterial: MaterialPublic | null;
@@ -492,7 +470,7 @@ function MaterialCreateDialog({
     sizeBytes: number;
     storageKey: string | null;
     externalUrl: string | null;
-  }) => void;
+  }) => Promise<void> | void;
 }) {
   const [materialType, setMaterialType] = useState<"file" | "link" | "youtube" | "text">("file");
   const [form, setForm] = useState({
@@ -501,9 +479,9 @@ function MaterialCreateDialog({
     lessonId: "",
     title: initialMaterial?.title ?? "",
     description: initialMaterial?.description ?? "",
-    externalUrl: initialMaterial?.externalUrl ?? "",
-    storageKey: initialMaterial?.storageKey ?? "",
-    sizeBytes: initialMaterial?.sizeBytes ?? 0,
+    externalUrl: initialMaterial?.external_url ?? "",
+    storageKey: initialMaterial?.storage_key ?? "",
+    sizeBytes: initialMaterial?.size_bytes ?? 0,
   });
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
@@ -521,23 +499,50 @@ function MaterialCreateDialog({
     }));
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.title.trim()) return;
+    setUploadError(null);
 
-    const input = {
-      courseId: form.courseId,
-      moduleId: form.moduleId || null,
-      lessonId: form.lessonId || null,
-      title: form.title.trim(),
-      description: form.description.trim() || null,
-      materialType: materialType,
-      contentType: selectedFile?.type || null,
-      sizeBytes: selectedFile ? selectedFile.size : form.sizeBytes,
-      storageKey: selectedFile ? `materials/${Date.now()}-${selectedFile.name.replace(/\s+/g, "_")}` : form.storageKey || null,
-      externalUrl: materialType === "link" || materialType === "youtube" ? form.externalUrl || null : null,
-    };
-    onSave(input);
+    let storageKey = form.storageKey || null;
+    let contentType = selectedFile?.type || null;
+    let sizeBytes = selectedFile ? selectedFile.size : form.sizeBytes;
+
+    try {
+      if (materialType === "file" && selectedFile) {
+        setUploading(true);
+        const presign = await presignUpload(workspaceId, {
+          filename: selectedFile.name,
+          content_type: selectedFile.type || "application/octet-stream",
+          size_bytes: selectedFile.size,
+        });
+        await uploadFileToSignedUrl(presign.url, selectedFile, presign.headers);
+        storageKey = presign.storage_key;
+        contentType = selectedFile.type || "application/octet-stream";
+        sizeBytes = selectedFile.size;
+      }
+
+      const input = {
+        courseId: form.courseId,
+        moduleId: form.moduleId || null,
+        lessonId: form.lessonId || null,
+        title: form.title.trim(),
+        description: form.description.trim() || null,
+        materialType: materialType,
+        contentType,
+        sizeBytes,
+        storageKey,
+        externalUrl: materialType === "link" || materialType === "youtube" ? form.externalUrl || null : null,
+      };
+      await onSave(input as any);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const isEditing = initialMaterial !== null;
@@ -704,16 +709,17 @@ function MaterialCreateDialog({
         </div>
 
         <div className="modal-actions border-t border-line pt-4">
-          <button type="button" className="button button-ghost" onClick={onClose}>
+          {uploadError ? <p className="text-sm mr-auto" style={{ color: "#b42318" }}>{uploadError}</p> : null}
+          <button type="button" className="button button-ghost" onClick={onClose} disabled={uploading}>
             Cancel
           </button>
           <button
             type="submit"
             form="material-form"
             className="button button-primary"
-            disabled={!form.title.trim() || (materialType === "file" && !selectedFile && !form.storageKey) || (materialType !== "file" && materialType !== "text" && !form.externalUrl)}
+            disabled={uploading || !form.title.trim() || (materialType === "file" && !selectedFile && !form.storageKey) || (materialType !== "file" && materialType !== "text" && !form.externalUrl)}
           >
-            {isEditing ? "Save changes" : "Post"}
+            {uploading ? "Uploading…" : isEditing ? "Save changes" : "Post"}
           </button>
         </div>
       </div>

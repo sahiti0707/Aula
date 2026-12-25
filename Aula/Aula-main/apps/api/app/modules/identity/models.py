@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, ForeignKey, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import CITEXT, UUID
@@ -21,6 +22,7 @@ class UserRecord:
     email_verified_at: datetime | None
     created_at: datetime
     is_platform_admin: bool = False
+    password_hash: str | None = None
 
 
 @dataclass(slots=True)
@@ -31,6 +33,19 @@ class SessionRecord:
     created_at: datetime
     expires_at: datetime
     revoked_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AuthTokenRecord:
+    """Single-use token for email verification, password reset or OAuth state."""
+
+    id: str
+    user_id: str
+    purpose: str  # "email_verification" | "password_reset" | "oauth_state"
+    token_hash: str
+    expires_at: datetime
+    consumed_at: datetime | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class User(TimestampMixin, Base):

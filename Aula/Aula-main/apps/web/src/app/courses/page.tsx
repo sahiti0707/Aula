@@ -36,7 +36,7 @@ function courseCode(slug: string): string {
 }
 
 export default function CoursesPage() {
-  const { role, notify } = useDemo();
+  const { role, workspaceId, notify } = useDemo();
   const [courses, setCourses] = useState<CourseSummaryView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export default function CoursesPage() {
 
   useEffect(() => {
     let active = true;
-    listCourses()
+    listCourses(workspaceId)
       .then((items) => {
         if (active) setCourses(items);
       })

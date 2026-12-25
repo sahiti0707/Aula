@@ -36,7 +36,7 @@ function getCalendarCells(year: number, month: number) {
 }
 
 export default function CalendarPage() {
-  const { role, courses, notify } = useDemo();
+  const { role, workspaceId, courses, notify } = useDemo();
   const [monthOffset, setMonthOffset] = useState(0);
   const [selectedDay, setSelectedDay] = useState(11);
   const [view, setView] = useState("Month");
@@ -55,7 +55,7 @@ export default function CalendarPage() {
     if (!courseId) return;
     setLoading(true);
     try {
-      const data = await listUpcomingSessions(courseId);
+      const data = await listUpcomingSessions(workspaceId, courseId);
       setSessions(data);
     } catch (err) {
       console.error("Failed to load sessions:", err);

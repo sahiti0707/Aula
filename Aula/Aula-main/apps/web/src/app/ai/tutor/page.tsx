@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 type BackendCourse = { id: string; title: string };
 
 export default function AITutorPage() {
-  const { role, notify } = useDemo();
+  const { role, workspaceId, notify } = useDemo();
   const [courses, setCourses] = useState<BackendCourse[]>([]);
   const [courseId, setCourseId] = useState<string>("");
   const [sessions, setSessions] = useState<TutorSession[]>([]);
@@ -34,9 +34,7 @@ export default function AITutorPage() {
   const selectedSession =
     sessions.find((session) => session.id === activeSessionId) ?? sessions[0] ?? null;
   const selectedSessionId = selectedSession?.id ?? null;
-  const visibleMessages = selectedSession
-    ? messages.filter((entry) => entry.sessionId === selectedSession.id)
-    : [];
+  const visibleMessages = selectedSession ? messages : [];
   const sessionCourse = courses.find((course) => course.id === selectedSession?.courseId);
 
   useEffect(() => {
@@ -46,7 +44,7 @@ export default function AITutorPage() {
   useEffect(() => {
     if (!canTutor) return;
     let active = true;
-    listBackendCourses()
+    listBackendCourses(workspaceId)
       .then((items) => {
         if (!active) return;
         setCourses(items);
@@ -63,7 +61,7 @@ export default function AITutorPage() {
   useEffect(() => {
     if (!canTutor || !courseId) return;
     let active = true;
-    listTutorSessions(courseId)
+    listTutorSessions(workspaceId, courseId)
       .then((items) => {
         if (!active) return;
         setSessions(items);
@@ -80,7 +78,7 @@ export default function AITutorPage() {
   useEffect(() => {
     if (!selectedSessionId) return;
     let active = true;
-    listTutorMessages(selectedSessionId)
+    listTutorMessages(workspaceId, selectedSessionId)
       .then((items) => {
         if (active) setMessages(items);
       })
@@ -96,7 +94,7 @@ export default function AITutorPage() {
     if (!courseId) return;
     setBusy(true);
     try {
-      const session = await createTutorSession(courseId, "New tutoring session");
+      const session = await createTutorSession(workspaceId, courseId, "New tutoring session");
       setSessions((current) => [session, ...current]);
       setActiveSessionId(session.id);
       setMessage("");
@@ -113,7 +111,7 @@ export default function AITutorPage() {
     if (!text || !selectedSession) return;
     setBusy(true);
     try {
-      const created = await sendTutorMessage(selectedSession.id, selectedSession.courseId, text);
+      const created = await sendTutorMessage(workspaceId, selectedSession.id, selectedSession.courseId, text);
       setMessages((current) => [...current, ...created]);
       setMessage("");
     } catch (err) {

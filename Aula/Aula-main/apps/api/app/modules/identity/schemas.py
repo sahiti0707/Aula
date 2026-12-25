@@ -31,3 +31,46 @@ class DemoSessionResponse(BaseModel):
 
 class MeResponse(BaseModel):
     user: UserPublic
+
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    full_name: str
+    locale: str = "en"
+    timezone: str = "Asia/Kolkata"
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+class MessageResponse(BaseModel):
+    message: str
+
+
+class RegisterResponse(UserPublic):
+    """Created user (both flat and nested under ``user`` for client convenience)."""
+
+    user: UserPublic
+    message: str = "Account created. Check your email to verify your address."
+
+
+class VerifyEmailResponse(UserPublic):
+    user: UserPublic
+    message: str = "Email verified."
+
+
+class OAuthStartResponse(BaseModel):
+    authorization_url: str
+    state: str

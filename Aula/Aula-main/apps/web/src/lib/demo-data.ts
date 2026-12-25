@@ -16,7 +16,7 @@ import type {
 
 export const workspaces: Workspace[] = [
   {
-    id: "ws-northstar",
+    id: "00000000-0000-4000-8000-000000000001",
     name: "Northstar Academy",
     shortName: "NA",
     type: "organization",
@@ -24,7 +24,7 @@ export const workspaces: Workspace[] = [
     color: "#235347",
   },
   {
-    id: "ws-studio",
+    id: "00000000-0000-4000-8000-000000000002",
     name: "Maya's Design Studio",
     shortName: "MD",
     type: "solo",

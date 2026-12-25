@@ -1,20 +1,86 @@
-"""Mock LLM provider for local development and R1.1 pilot.
+"""LLM provider backed by Groq when an API key is available, mock otherwise.
 
-Returns deterministic draft exam questions and tutor replies without requiring
-an external AI API key. Replace with a real provider (OpenAI, Azure, etc.) by
-implementing the same `LLMProvider` protocol in `app/ports/providers.py`.
+When ``GROQ_API_KEY`` is set in settings or the environment, real Groq chat
+completions are used. When no key is configured, the provider falls back to
+deterministic mock drafts so the demo keeps working offline.
+
+Implements the ``LLMProvider`` protocol in ``app/ports/providers.py``.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import re
 from typing import Any
 
+from app.kernel.settings import Settings
 from app.ports.providers import LLMProvider
 
 
-class MockLLMProvider(LLMProvider):
+class GroqLLMProvider(LLMProvider):
+    """LLM provider: real Groq completions when configured, mock drafts otherwise."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings()
+        self._groq_client = None
+        api_key = self.settings.groq_api_key or os.getenv("GROQ_API_KEY")
+        if api_key:
+            try:
+                from groq import Groq
+
+                self._groq_client = Groq(api_key=api_key)
+            except ImportError:
+                # groq SDK not installed; fall back to mock silently.
+                self._groq_client = None
+
+    # ------------------------------------------------------------------ #
+    # LLMProvider protocol
+    # ------------------------------------------------------------------ #
+
     def generate_structured(
         self, *, capability: str, prompt: str, schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        if self._groq_client is not None:
+            return self._groq_generate(capability, prompt, schema)
+        return self._mock_generate(capability, prompt, schema)
+
+    # ------------------------------------------------------------------ #
+    # Real Groq path
+    # ------------------------------------------------------------------ #
+
+    def _groq_generate(
+        self, capability: str, prompt: str, schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        system = (
+            "You are an AI assistant for Aula, a learning management system. "
+            "Return ONLY valid JSON that exactly matches the provided JSON Schema. "
+            "Do not wrap the response in markdown code fences. "
+            f"Schema: {json.dumps(schema)}"
+        )
+        try:
+            completion = self._groq_client.chat.completions.create(
+                model="qwen/qwen3.8-27b",
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.3,
+                max_tokens=1500,
+                response_format={"type": "json_object"},
+            )
+            content = completion.choices[0].message.content or "{}"
+            return json.loads(content)
+        except Exception:
+            # Any Groq error falls back to mock so the demo never hard-fails.
+            return self._mock_generate(capability, prompt, schema)
+
+    # ------------------------------------------------------------------ #
+    # Mock fallback (unchanged behavior)
+    # ------------------------------------------------------------------ #
+
+    def _mock_generate(
+        self, capability: str, prompt: str, schema: dict[str, Any]
     ) -> dict[str, Any]:
         if capability == "ai.exam_generation":
             return self._mock_exam_generation(prompt)
@@ -41,8 +107,6 @@ class MockLLMProvider(LLMProvider):
         }
 
     def _mock_exam_generation(self, prompt: str) -> dict[str, Any]:
-        import re
-
         num_match = re.search(r"Number of questions:\s*(\d+)", prompt)
         difficulty_match = re.search(r"Difficulty level:\s*(\w+)", prompt)
         pattern_match = re.search(r"Test pattern:\s*(\w+)", prompt)
@@ -131,7 +195,6 @@ class MockLLMProvider(LLMProvider):
         }
 
     def _mock_tutor(self, prompt: str) -> dict[str, Any]:
-        # Extract the last user question from the conversation
         lines = prompt.strip().split("\n")
         last_user = ""
         for line in reversed(lines):
@@ -161,3 +224,7 @@ class MockLLMProvider(LLMProvider):
             )
 
         return {"reply": reply}
+
+
+# Backwards-compatible name used elsewhere in the codebase.
+MockLLMProvider = GroqLLMProvider

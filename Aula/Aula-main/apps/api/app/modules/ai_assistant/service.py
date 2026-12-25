@@ -415,7 +415,7 @@ class AITutorService:
             raise APIError(404, "not_found", "Chat session not found.")
         if session.user_id != context.user_id:
             raise APIError(403, "permission_denied", "You do not own this session.")
-        self.courses.get_course(context, session.course_id)
+        course = self.courses.get_course(context, session.course_id)
 
         user_message = AIChatMessageRecord(
             id=new_id(),
@@ -433,11 +433,30 @@ class AITutorService:
             f"{msg.role}: {msg.content}" for msg in history[-10:]
         )
 
+        # Extract lesson content from the course to give the tutor context
+        lesson_texts: list[str] = []
+        for module in course.modules:
+            for lesson in module.lessons:
+                if isinstance(lesson.content, dict):
+                    text = lesson.content.get("text", "")
+                    if text:
+                        lesson_texts.append(
+                            f"### {lesson.title}\n{text}"
+                        )
+        course_context = "\n\n".join(lesson_texts[:12]) if lesson_texts else ""
+        context_section = (
+            f"\n\nCourse content reference:\n{course_context}"
+            if course_context
+            else "\n\nNo course content available for this course yet."
+        )
+
         tutor_prompt = (
             "You are an AI tutor for a university course. Answer the student's question "
-            "helpfully based on the course context. Be encouraging, concise, and accurate. "
-            "Do not reveal answer keys for assessments.\n\n"
-            f"Conversation:\n{conversation}"
+            "helpfully based on the course context below. Be encouraging, concise, and "
+            "accurate. Do not reveal answer keys for assessments. If the answer is not in "
+            "the course content, say so and offer general guidance.\n\n"
+            f"{context_section}"
+            f"\n\nConversation:\n{conversation}"
         )
 
         llm_result = self.llm.generate_structured(

@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from functools import wraps
 from threading import RLock
 
+from app.adapters.demo.auth_extension import AuthDemoMixin
+from app.adapters.demo.new_modules_extension import NewModulesDemoMixin
 from app.adapters.payments.mock_gateway import WEBHOOK_SECRET
 from app.kernel.clock import Clock
 from app.modules.access.models import AccessGrantRecord, EnrollmentRecord
@@ -60,7 +62,7 @@ def synchronized(method: Callable) -> Callable:
     return wrapper
 
 
-class InMemoryDemoRepository:
+class InMemoryDemoRepository(AuthDemoMixin, NewModulesDemoMixin):
     """Process-local demo adapter implementing every repository protocol.
 
     It is intentionally not shared across workers and loses changes on restart.
@@ -181,6 +183,8 @@ class InMemoryDemoRepository:
             def values(self): return self.workspaces.values()
         self.identities = _IdentityRepo(self.users)
         self.workspaces = _WorkspaceRepo(self.workspaces)
+        self._init_auth_extension()
+        self._init_new_modules_extension()
         self._seed(self.clock.now())
 
     @synchronized

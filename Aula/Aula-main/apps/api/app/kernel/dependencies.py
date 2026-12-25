@@ -10,16 +10,57 @@ from app.kernel.errors import APIError
 from app.modules.identity.models import UserRecord
 
 
-def get_container(request: Request) -> Any:
-    return request.app.state.container
-
-
 def extract_session_token(request: Request) -> str | None:
     authorization = request.headers.get("Authorization", "")
     scheme, _, value = authorization.partition(" ")
     if scheme.lower() == "bearer" and value.strip():
         return value.strip()
     return request.cookies.get("lms_demo_session")
+
+
+def get_container(request: Request) -> Any:
+    """Return the demo singleton container or a request-scoped PostgreSQL container."""
+
+    app = request.app
+    if getattr(app.state, "postgres_runtime", None) is None:
+        return app.state.container
+    cached = getattr(request.state, "container", None)
+    if cached is not None:
+        return cached
+
+    from app.adapters.postgres.runtime import PostgresRuntime
+    from app.container import build_container
+    from app.modules.entitlements.service import EntitlementService
+    from app.modules.identity.service import IdentityService
+    from app.modules.workspaces.service import WorkspaceService
+
+    runtime: PostgresRuntime = app.state.postgres_runtime
+    settings = app.state.settings
+    clock = app.state.clock
+    bootstrap = runtime.repository_for(runtime.bootstrap_context())
+    identity_bootstrap = IdentityService(
+        bootstrap, clock, default_demo_user_id="", cookie_secure=settings.demo_cookie_secure
+    )
+    user = identity_bootstrap.authenticate(extract_session_token(request))
+
+    workspace_id = request.path_params.get("workspace_id")
+    if workspace_id:
+        workspaces_bootstrap = WorkspaceService(bootstrap, clock, EntitlementService(bootstrap))
+        context = workspaces_bootstrap.resolve_context(workspace_id, user.id)
+    else:
+        context = RequestContext(
+            user_id=user.id,
+            workspace_id=str(getattr(user, "primary_workspace_id", None) or "")
+            or runtime.bootstrap_context().workspace_id,
+            membership_id="00000000-0000-0000-0000-000000000000",
+            role="member",
+            permissions=frozenset(),
+        )
+    container = build_container(
+        settings, clock, context=context, postgres_runtime=runtime
+    )
+    request.state.container = container
+    return container
 
 
 def current_user(request: Request) -> UserRecord:
