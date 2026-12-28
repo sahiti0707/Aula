@@ -40,9 +40,7 @@ from app.modules.workspaces.router import router as workspaces_router
 def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     clock = clock or SystemClock()
-    postgres_runtime = (
-        PostgresRuntime(settings, clock) if not settings.demo_mode else None
-    )
+    postgres_runtime = PostgresRuntime(settings, clock)
     container = build_container(settings, clock, postgres_runtime=postgres_runtime)
     app = FastAPI(
         title="Aula LMS API",
